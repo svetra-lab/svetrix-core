@@ -1,6 +1,6 @@
 # Secrets handling
 
-This repository is private, but it is treated as if it could be shared. No secret is ever committed, not even encrypted, unless the owner decides otherwise later.
+This is a **public** repository. No secret is ever committed, not even encrypted, unless the owner decides otherwise later.
 
 ## What secrets will exist
 Only read-only or message-only credentials: the Upstox Analytics Token (read-only, about one year) and the Telegram bot token. There is no execution credential anywhere in Svetrix (D-016, D-021).
@@ -16,4 +16,4 @@ Only read-only or message-only credentials: the Upstox Analytics Token (read-onl
 - The research agent holds no credential for this repository.
 
 ## If a secret is committed by mistake
-Revoke and rotate it first, because a pushed secret is out of your control. Then remove it from history only if the owner asks.
+Revoke and rotate it first, because it is public the moment it is pushed. Then remove it from history only if the owner asks.
