@@ -1,6 +1,7 @@
 """Parquet store for validated daily files: one folder per trade date, written atomically.
 
-Layout: ``<root>/bhavcopy_fo/trade_date=YYYY-MM-DD/{part.parquet, quarantine.parquet, report.json}``.
+Layout: ``<root>/bhavcopy_fo/trade_date=YYYY-MM-DD/`` holding ``part.parquet``,
+``quarantine.parquet`` and ``report.json``.
 A date already stored from a different source file is refused unless the caller says ``replace``,
 because silently changing history would change every result built on it. The folder's content hash
 (``hash_snapshot``) is what a run manifest cites.

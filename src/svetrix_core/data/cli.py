@@ -17,13 +17,16 @@ def main(argv: list[str] | None = None) -> int:
     load = sub.add_parser("load-bhavcopy", help="validate and store bhavcopy files from a folder")
     load.add_argument("source", help="folder holding BhavCopy_NSE_FO_*.csv(.zip) files")
     load.add_argument("--store", required=True, help="store root (outside every git repository)")
-    load.add_argument("--replace", action="store_true", help="overwrite a day stored from a different file")
+    load.add_argument(
+        "--replace", action="store_true", help="overwrite a day stored from a different file"
+    )
     args = parser.parse_args(argv)
 
     try:
-        if Path(args.store).resolve().is_relative_to(Path.cwd().resolve()) and (
-            Path.cwd() / ".git"
-        ).exists():
+        if (
+            Path(args.store).resolve().is_relative_to(Path.cwd().resolve())
+            and (Path.cwd() / ".git").exists()
+        ):
             raise SvetrixError("the store must be outside the git repository you are running in")
         files = find_files(args.source)
         if not files:
@@ -39,7 +42,9 @@ def main(argv: list[str] | None = None) -> int:
         dates = [date_from_name(p.name) for p in files]
         gaps = weekday_gaps(dates)
         if gaps:
-            print("weekdays with no file (may be holidays): " + ", ".join(d.isoformat() for d in gaps))
+            print(
+                "weekdays with no file (may be holidays): " + ", ".join(d.isoformat() for d in gaps)
+            )
         if dataset_dir(args.store).exists():
             print(f"dataset snapshot hash: {snapshot_hash(args.store)}")
     except SvetrixError as exc:
