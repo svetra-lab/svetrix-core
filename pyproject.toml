@@ -3,6 +3,8 @@ name = "svetrix-core"
 version = "0.1.0"
 description = "Svetrix runtime: data, simulation, backtesting, ledger and paper trading (paper only)."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = []
 
