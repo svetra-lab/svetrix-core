@@ -28,3 +28,15 @@ def test_cli_refuses_a_store_inside_a_git_repository(tmp_path, good_rows, monkey
     make_zip(src, "20260105", good_rows)
     assert main(["load-bhavcopy", str(src), "--store", str(tmp_path / "store")]) == 2
     assert "outside the git repository" in capsys.readouterr().err
+
+
+def test_lot_sizes_command(tmp_path, good_rows, capsys):
+    src = tmp_path / "src"
+    src.mkdir()
+    make_zip(src, "20260105", good_rows)
+    store = str(tmp_path / "store")
+    assert main(["load-bhavcopy", str(src), "--store", store]) == 0
+    capsys.readouterr()
+    assert main(["lot-sizes", "--store", store]) == 0
+    assert "lot size 65: 2026-01-05 to 2026-01-05" in capsys.readouterr().out
+    assert main(["lot-sizes", "--store", store, "--symbol", "NOSUCH"]) == 2
