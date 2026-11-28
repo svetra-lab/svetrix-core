@@ -23,3 +23,9 @@ uv run svetrix-data load-bhavcopy ~/svetrix-data/raw/nse-bhavcopy --store ~/svet
 ```
 
 It validates every file, quarantines bad rows without repairing them, refuses to change a stored day silently, lists weekdays with no file, and prints the dataset snapshot hash for run manifests. The store refuses to sit inside a git repository. Never commit exchange or broker data.
+
+Lot-size history from the stored data (observed, not hard-coded):
+
+```sh
+uv run svetrix-data lot-sizes --store ~/svetrix-data/store --symbol NIFTY
+```
