@@ -8,7 +8,7 @@ if ! command -v gitleaks >/dev/null 2>&1; then
   exit 1
 fi
 
-gitleaks git --pre-commit --staged --redact --no-banner
+gitleaks git --pre-commit --staged --redact --no-banner --log-level warn
 
 bad=0
 for f in $(git diff --cached --name-only --diff-filter=ACM); do
