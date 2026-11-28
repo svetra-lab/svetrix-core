@@ -340,6 +340,10 @@ wheels = [
 name = "svetrix-core"
 version = "0.1.0"
 source = { editable = "." }
+dependencies = [
+    { name = "polars" },
+    { name = "pyarrow" },
+]
 
 [package.dev-dependencies]
 bench = [
@@ -355,6 +359,10 @@ dev = [
 ]
 
 [package.metadata]
+requires-dist = [
+    { name = "polars" },
+    { name = "pyarrow" },
+]
 
 [package.metadata.requires-dev]
 bench = [
