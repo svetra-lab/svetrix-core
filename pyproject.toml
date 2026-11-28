@@ -33,5 +33,8 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
+[tool.ruff.lint.per-file-ignores]
+"benchmarks/*" = ["E501"]  # long SQL strings
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
