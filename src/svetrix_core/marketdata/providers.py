@@ -26,6 +26,10 @@ class ProviderUnavailable(ProviderError):
     """Timeout, network failure, server error or an expired token."""
 
 
+class ProviderAuthError(ProviderError):
+    """Login failed or the credential lacks permission. Retrying will not help."""
+
+
 class ProviderLimit(ProviderError):
     """A rate or subscription limit was hit. Back off, never retry in a tight loop."""
 
