@@ -56,10 +56,13 @@ class Quote:
     last: float | None = None
     volume: int | None = None
     open_interest: int | None = None
+    last_trade_ts: datetime | None = None  # when the last trade happened, if the provider says
 
     def __post_init__(self) -> None:
         _require_aware("exchange_ts", self.exchange_ts)
         _require_aware("received_ts", self.received_ts)
+        if self.last_trade_ts is not None:
+            _require_aware("last_trade_ts", self.last_trade_ts)
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,9 @@ class ChainSnapshot:
     exchange_ts: datetime
     received_ts: datetime
     rows: tuple[ChainRow, ...] = field(default_factory=tuple)
+    # True when the provider gives no exchange timestamp and ``exchange_ts`` is the receive time.
+    # Staleness cannot be judged from such a timestamp.
+    exchange_ts_is_estimated: bool = False
 
     def __post_init__(self) -> None:
         _require_aware("exchange_ts", self.exchange_ts)

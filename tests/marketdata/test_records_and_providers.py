@@ -91,3 +91,9 @@ def test_a_success_with_no_failures_opens_no_gap():
 def test_tracker_thresholds_are_validated():
     with pytest.raises(ValueError):
         HealthTracker(degraded_after=3, down_after=2)
+
+
+def test_last_trade_time_must_be_timezone_aware():
+    assert quote(last_trade_ts=T0).last_trade_ts == T0
+    with pytest.raises(RecordError):
+        quote(last_trade_ts=datetime(2026, 1, 5, 10, 0, 0))
