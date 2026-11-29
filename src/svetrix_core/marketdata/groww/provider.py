@@ -38,8 +38,9 @@ _INTERVALS = {
     "1h": "1hour",
     "1d": "1day",
 }
-# Days per request. Conservative: the older SDK table, below the newer backtesting-page figures.
-_MAX_DAYS = {"1m": 7, "5m": 15, "10m": 30, "15m": 30, "30m": 30, "1h": 150, "1d": 1000}
+# Days per request, conservative.
+# Observed 2026-11-29: a daily-candle request of 180 days works and 270 days is refused (HTTP 400).
+_MAX_DAYS = {"1m": 7, "5m": 15, "10m": 30, "15m": 30, "30m": 30, "1h": 150, "1d": 150}
 _TS_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 

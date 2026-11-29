@@ -227,3 +227,11 @@ def test_one_request_gives_quote_and_depth():
     quote, depth = p.get_quote_and_depth("NSE:FNO:NIFTY26D0125600CE")
     assert len(client.requests) == 1
     assert quote.last == 140.55 and depth.bids[0].price == 140.5
+
+
+def test_daily_candles_are_requested_in_chunks_of_at_most_150_days():
+    client = FakeClient({"/historical/candles": lambda params: {"candles": []}})
+    p = GrowwProvider(client, now=lambda: NOW)
+    start = datetime(2024, 1, 1, tzinfo=IST)
+    p.get_candles("NSE:CASH:NSE-NIFTY", "1d", start, start + timedelta(days=400))
+    assert len(client.requests) == 3  # 150 + 150 + 100
