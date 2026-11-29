@@ -238,3 +238,17 @@ def test_contracts_that_never_traded_are_normal(tmp_path):
     report, _, store = run(tmp_path, Quiet({}), [g])
     assert report.groups_done == 1 and report.failed_contracts == 0 and report.candles == 0
     assert pl.read_parquet(store.data_path(g)).is_empty()
+
+
+def test_a_provider_that_keeps_failing_stops_the_run_without_writing_the_group(tmp_path):
+    g = group(n=8)
+    behaviours = {s: [ProviderUnavailable("x")] * 10 for s in g.symbols}
+    report, _, store = run(tmp_path, Scripted(behaviours), [g, group(day=date(2026, 12, 4))])
+    assert report.stopped == "provider keeps failing" and report.groups_done == 0
+    assert not store.is_done(g)  # nothing written, so a re-run redoes the group
+
+
+def test_one_failure_among_successes_does_not_stop_the_run(tmp_path):
+    g = group(n=8)
+    report, _, store = run(tmp_path, Scripted({g.symbols[2]: [ProviderUnavailable("x")] * 10}), [g])
+    assert report.groups_done == 1 and report.failed_contracts == 1 and store.is_done(g)

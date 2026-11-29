@@ -54,6 +54,7 @@ class Backfill:
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], None] = time.sleep,
         max_retries: int = 4,
+        max_consecutive_failures: int = 5,
         log_path=None,
     ) -> None:
         self._provider = provider
@@ -62,6 +63,7 @@ class Backfill:
         self._now = now
         self._sleep = sleep
         self._max_retries = max_retries
+        self._max_consecutive = max_consecutive_failures
         self._log_path = log_path
 
     def _log(self, kind: str, **fields) -> None:
@@ -105,16 +107,23 @@ class Backfill:
                 continue
             got: dict[str, list[Candle]] = {}
             failed: dict[str, str] = {}
+            consecutive = 0
             try:
                 for symbol in group.symbols:
                     report.requests += 1
                     try:
                         series = self._fetch(symbol, group)
+                        consecutive = 0
                     except ProviderAuthError:
                         raise
                     except ProviderError as exc:
                         failed[symbol] = type(exc).__name__
                         report.failed_contracts += 1
+                        consecutive += 1
+                        if consecutive >= self._max_consecutive:
+                            report.stopped = "provider keeps failing"
+                            self._log("halted", reason=report.stopped, expiry=group.expiry)
+                            return report  # this group is not written, so a re-run redoes it
                         continue
                     if series:
                         got[symbol] = series
