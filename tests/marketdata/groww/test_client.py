@@ -199,3 +199,28 @@ def test_error_messages_never_contain_the_credential_or_token():
             client.get("/x")
         except Exception as exc:
             assert "the-api-key" not in str(exc) and "token-1" not in str(exc)
+
+
+def test_history_requests_use_the_slower_limiter():
+    server = Server()
+    clock = Clock(utc(2026, 11, 30, 4, 0))
+    slept = []
+
+    class Counting(RateLimiter):
+        def acquire(self):
+            slept.append(self.name)
+            return 0.0
+
+    live, hist = Counting(rate=1000.0, burst=1000), Counting(rate=1000.0, burst=1000)
+    live.name, hist.name = "live", "history"
+    client = GrowwClient(
+        CREDS,
+        http=httpx.Client(transport=httpx.MockTransport(server)),
+        clock=clock,
+        limiter=live,
+        history_limiter=hist,
+    )
+    client.get("/live-data/quote")
+    client.get("/historical/candles")
+    client.get("/option-chain/exchange/NSE/underlying/NIFTY")
+    assert slept == ["live", "history", "live"]

@@ -47,6 +47,7 @@ class GrowwClient:
         http: httpx.Client | None = None,
         clock: Callable[[], float] = time.time,
         limiter: RateLimiter | None = None,
+        history_limiter: RateLimiter | None = None,
         base_url: str = BASE_URL,
         max_logins_per_day: int = 20,
         timeout: float = 10.0,
@@ -55,6 +56,11 @@ class GrowwClient:
         self._http = http or httpx.Client(timeout=timeout)
         self._clock = clock
         self._limiter = limiter or RateLimiter(rate=5.0, burst=5)
+        # Observed 2026-11-29: the history endpoint refused rapid calls after about nine in 1.5 s.
+        # Be gentler there unless a limiter is injected (tests).
+        self._history_limiter = history_limiter or (
+            limiter if limiter is not None else RateLimiter(rate=2.0, burst=2)
+        )
         self._base = base_url.rstrip("/")
         self._max_logins = max_logins_per_day
         self._logins: deque[float] = deque()
@@ -142,7 +148,8 @@ class GrowwClient:
         """GET a read-only path and return the decoded payload."""
         for attempt in (1, 2):
             token = self._ensure_token()
-            self._limiter.acquire()
+            limiter = self._history_limiter if path.startswith("/historical/") else self._limiter
+            limiter.acquire()
             response = self._send(
                 "GET", f"{self._base}{path}", headers=self._headers(token), params=params
             )
