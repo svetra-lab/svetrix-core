@@ -172,9 +172,15 @@ def _price(row: ChainRow) -> float | None:
 
 
 def _strike_structure(snap: ChainSnapshot, key: str, limits: Limits) -> list[Issue]:
+    """Strike-ordering and parity checks, on contracts that traded.
+
+    A contract with no volume carries a stale or theoretical last price, so comparing it with its
+    neighbours would raise false alarms. Rows with unknown volume are kept.
+    """
     out: list[Issue] = []
-    calls = sorted((r for r in snap.rows if r.option_type == "CE"), key=lambda r: r.strike)
-    puts = sorted((r for r in snap.rows if r.option_type == "PE"), key=lambda r: r.strike)
+    live = [r for r in snap.rows if r.volume is None or r.volume > 0]
+    calls = sorted((r for r in live if r.option_type == "CE"), key=lambda r: r.strike)
+    puts = sorted((r for r in live if r.option_type == "PE"), key=lambda r: r.strike)
     tol = limits.monotonic_tolerance
     for a, b in zip(calls, calls[1:], strict=False):
         pa, pb = _price(a), _price(b)
@@ -185,7 +191,7 @@ def _strike_structure(snap: ChainSnapshot, key: str, limits: Limits) -> list[Iss
         if pa is not None and pb is not None and pb < pa - tol:
             out.append(Issue("put_not_increasing", BLOCK, f"{b.strike:g} below {a.strike:g}", key))
     by_strike: dict[float, dict[str, ChainRow]] = {}
-    for r in snap.rows:
+    for r in live:
         by_strike.setdefault(r.strike, {})[r.option_type] = r
     for strike, pair in by_strike.items():
         if "CE" in pair and "PE" in pair:

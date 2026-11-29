@@ -162,3 +162,23 @@ def test_estimated_exchange_time_skips_the_staleness_check():
     assert "stale_chain" not in check_chain(snap, NOW).codes()
     honest = chain(good_rows(), exchange_ts=old, received_ts=old)
     assert "stale_chain" in check_chain(honest, NOW).codes()
+
+
+def test_untraded_contracts_with_stale_prices_do_not_trigger_structure_alarms():
+    # A stale, untraded call at 25200 is priced above the 25100 call.
+    rows = [
+        ChainRow(24900.0, "CE", last=161.0, volume=10),
+        ChainRow(25100.0, "CE", last=61.0, volume=10),
+        ChainRow(25200.0, "CE", last=900.0, volume=0),  # stale last price, never traded
+        ChainRow(25000.0, "CE", last=101.0, volume=10),
+    ]
+    codes_found = check_chain(chain(rows), NOW).codes()
+    assert "call_not_decreasing" not in codes_found
+
+
+def test_traded_contracts_still_trigger_structure_alarms():
+    rows = [
+        ChainRow(25000.0, "CE", last=101.0, volume=10),
+        ChainRow(25100.0, "CE", last=300.0, volume=10),
+    ]
+    assert "call_not_decreasing" in check_chain(chain(rows), NOW).codes()
