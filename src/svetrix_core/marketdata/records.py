@@ -57,6 +57,7 @@ class Quote:
     volume: int | None = None
     open_interest: int | None = None
     last_trade_ts: datetime | None = None  # when the last trade happened, if the provider says
+    exchange_ts_is_estimated: bool = False  # True when exchange_ts is just the receive time
 
     def __post_init__(self) -> None:
         _require_aware("exchange_ts", self.exchange_ts)
@@ -97,6 +98,7 @@ class DepthSnapshot:
     received_ts: datetime
     bids: tuple[DepthLevel, ...]  # best first, aggregated by price
     asks: tuple[DepthLevel, ...]
+    exchange_ts_is_estimated: bool = False
 
     def __post_init__(self) -> None:
         _require_aware("exchange_ts", self.exchange_ts)
@@ -113,6 +115,11 @@ class ChainRow:
     implied_vol: float | None = None  # as a fraction, 0.15 means 15%
     open_interest: int | None = None
     volume: int | None = None
+    delta: float | None = None
+    gamma: float | None = None
+    theta: float | None = None
+    vega: float | None = None
+    rho: float | None = None
 
 
 @dataclass(frozen=True)

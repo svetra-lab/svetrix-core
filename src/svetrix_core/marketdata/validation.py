@@ -73,12 +73,15 @@ def check_quote(q: Quote, now: datetime, limits: Limits = Limits()) -> list[Issu
     if q.bid is not None and q.ask is not None and not (_bad(q.bid) or _bad(q.ask)):
         if q.bid > q.ask:
             out.append(Issue("crossed_quote", BLOCK, f"bid {q.bid} above ask {q.ask}", key))
-    age = (now - q.exchange_ts).total_seconds()
-    if age > limits.max_quote_age_s:
-        out.append(Issue("stale_quote", BLOCK, f"quote is {age:.1f}s old", key))
-    skew = (q.exchange_ts - q.received_ts).total_seconds()
-    if skew > limits.max_clock_skew_s:
-        out.append(Issue("clock_skew", BLOCK, f"exchange time is {skew:.1f}s after receipt", key))
+    if not q.exchange_ts_is_estimated:
+        age = (now - q.exchange_ts).total_seconds()
+        if age > limits.max_quote_age_s:
+            out.append(Issue("stale_quote", BLOCK, f"quote is {age:.1f}s old", key))
+        skew = (q.exchange_ts - q.received_ts).total_seconds()
+        if skew > limits.max_clock_skew_s:
+            out.append(
+                Issue("clock_skew", BLOCK, f"exchange time is {skew:.1f}s after receipt", key)
+            )
     return out
 
 
