@@ -29,3 +29,21 @@ Lot-size history from the stored data (observed, not hard-coded):
 ```sh
 uv run svetrix-data lot-sizes --store ~/svetrix-data/store --symbol NIFTY
 ```
+
+## Recording live data (Groww, read-only)
+Credentials are two owner-only files in `~/.config/svetrix/`: `groww-api-key` and `groww-totp-secret`. The loader refuses files other users can read.
+
+```sh
+# one round now, to check everything works (works outside market hours too)
+uv run svetrix-record run --store ~/svetrix-data/recorded --once
+
+# record during market hours and idle outside them (Ctrl-C or SIGTERM stops it cleanly)
+uv run svetrix-record run --store ~/svetrix-data/recorded --holidays ~/svetrix-data/holidays.txt
+```
+
+- Option chains for the nearest expiries every 60 seconds, and quotes with depth for the at-the-money strikes every 15 seconds.
+- Output is small Parquet parts plus a JSON-lines event log, under the store folder. The store must be outside any git repository.
+- A provider failure is logged as a labelled gap and the provider state goes to degraded. No data is invented.
+- Bad data is stored with its issue codes and a `valid` flag. Nothing is repaired.
+- `holidays.txt` has one `YYYY-MM-DD` per line, with `#` comments. Session hours change to 15:45 on 7 December 2026.
+- The recorder never places orders. There is no order call anywhere in Svetrix.
