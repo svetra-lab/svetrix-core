@@ -123,11 +123,13 @@ def check_chain(snap: ChainSnapshot, now: datetime, limits: Limits = Limits()) -
         add(Issue("expired_contract", BLOCK, "chain is for an expired contract; exclude it", key))
     if snap.spot <= 0 or _bad(snap.spot):
         add(Issue("bad_spot", BLOCK, f"spot is {snap.spot}", key))
-    age = (now - snap.exchange_ts).total_seconds()
-    if age > limits.max_quote_age_s:
-        add(Issue("stale_chain", BLOCK, f"chain is {age:.1f}s old", key))
-    if (snap.exchange_ts - snap.received_ts).total_seconds() > limits.max_clock_skew_s:
-        add(Issue("clock_skew", BLOCK, "exchange time is ahead of receipt", key))
+    if not snap.exchange_ts_is_estimated:
+        age = (now - snap.exchange_ts).total_seconds()
+        if age > limits.max_quote_age_s:
+            add(Issue("stale_chain", BLOCK, f"chain is {age:.1f}s old", key))
+        skew = (snap.exchange_ts - snap.received_ts).total_seconds()
+        if skew > limits.max_clock_skew_s:
+            add(Issue("clock_skew", BLOCK, "exchange time is ahead of receipt", key))
     if not snap.rows:
         add(Issue("empty_chain", BLOCK, "no rows", key))
         return result

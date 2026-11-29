@@ -154,3 +154,11 @@ def test_parity_break_is_a_warning():
 def test_crossed_chain_row_is_blocked():
     rows = [*good_rows(), row(25200.0, "CE", 50.0, 40.0)]
     assert "crossed_quote" in check_chain(chain(rows), NOW).codes()
+
+
+def test_estimated_exchange_time_skips_the_staleness_check():
+    old = NOW - timedelta(minutes=5)
+    snap = chain(good_rows(), exchange_ts=old, received_ts=old, exchange_ts_is_estimated=True)
+    assert "stale_chain" not in check_chain(snap, NOW).codes()
+    honest = chain(good_rows(), exchange_ts=old, received_ts=old)
+    assert "stale_chain" in check_chain(honest, NOW).codes()
