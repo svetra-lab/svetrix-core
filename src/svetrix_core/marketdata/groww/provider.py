@@ -163,6 +163,7 @@ class GrowwProvider:
                             theta=_greek(g, "theta"),
                             vega=_greek(g, "vega"),
                             rho=_greek(g, "rho"),
+                            trading_symbol=leg.get("trading_symbol"),
                         )
                     )
         except (KeyError, TypeError, ValueError, AttributeError) as exc:

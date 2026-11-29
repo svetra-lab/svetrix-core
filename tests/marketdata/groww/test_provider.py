@@ -95,6 +95,7 @@ def test_chain_mapping_follows_the_real_reply_shape():
     assert atm["CE"].implied_vol == pytest.approx(0.14159)  # percent converted to a fraction
     assert atm["CE"].open_interest == 82910 and atm["CE"].delta == 0.4877
     assert atm["CE"].bid is None and atm["CE"].ask is None  # the chain has neither
+    assert atm["CE"].trading_symbol == "NIFTY26D0125600CE"
     deep = next(r for r in snap.rows if r.strike == 17350.0 and r.option_type == "CE")
     assert deep.implied_vol is None and deep.delta is None  # zero Greeks mean "no value"
 

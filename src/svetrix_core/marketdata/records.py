@@ -120,6 +120,7 @@ class ChainRow:
     theta: float | None = None
     vega: float | None = None
     rho: float | None = None
+    trading_symbol: str | None = None  # provider's symbol, used to ask for a quote
 
 
 @dataclass(frozen=True)
