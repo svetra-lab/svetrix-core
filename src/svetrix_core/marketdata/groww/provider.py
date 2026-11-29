@@ -190,46 +190,16 @@ class GrowwProvider:
             raise ProviderDataError("unexpected quote reply")
         return payload, self._now()
 
+    def get_quote_and_depth(self, instrument_key: str) -> tuple[Quote, DepthSnapshot]:
+        """One request gives both the quote and the five-level depth."""
+        q, received = self._quote_payload(instrument_key)
+        return _build_quote(instrument_key, q, received), _build_depth(instrument_key, q, received)
+
     def get_quotes(self, instrument_keys: list[str]) -> list[Quote]:
-        out: list[Quote] = []
-        for key in instrument_keys:
-            q, received = self._quote_payload(key)
-            last_trade = q.get("last_trade_time")
-            out.append(
-                Quote(
-                    source="groww",
-                    instrument_key=key,
-                    exchange_ts=received,
-                    received_ts=received,
-                    bid=_num(q.get("bid_price")),
-                    ask=_num(q.get("offer_price")),
-                    bid_qty=_int(q.get("bid_quantity")),
-                    ask_qty=_int(q.get("offer_quantity")),
-                    last=_num(q.get("last_price")),
-                    volume=_int(q.get("volume")),
-                    open_interest=_int(q.get("open_interest")),
-                    last_trade_ts=(
-                        datetime.fromtimestamp(last_trade, tz=UTC)
-                        if isinstance(last_trade, (int, float)) and last_trade > 0
-                        else None
-                    ),
-                    exchange_ts_is_estimated=True,
-                )
-            )
-        return out
+        return [self.get_quote_and_depth(key)[0] for key in instrument_keys]
 
     def get_depth(self, instrument_key: str) -> DepthSnapshot:
-        q, received = self._quote_payload(instrument_key)
-        depth = q.get("depth") or {}
-        return DepthSnapshot(
-            source="groww",
-            instrument_key=instrument_key,
-            exchange_ts=received,
-            received_ts=received,
-            bids=_levels(depth.get("buy")),
-            asks=_levels(depth.get("sell")),
-            exchange_ts_is_estimated=True,
-        )
+        return self.get_quote_and_depth(instrument_key)[1]
 
     # -- history --------------------------------------------------------------------------------
     def get_candles(
@@ -318,3 +288,39 @@ def _candle(key: str, interval: str, raw: Any) -> Candle:
         )
     except (IndexError, TypeError, ValueError) as exc:
         raise ProviderDataError("unexpected candle row") from exc
+
+
+def _build_quote(key: str, q: dict[str, Any], received: datetime) -> Quote:
+    last_trade = q.get("last_trade_time")
+    return Quote(
+        source="groww",
+        instrument_key=key,
+        exchange_ts=received,
+        received_ts=received,
+        bid=_num(q.get("bid_price")),
+        ask=_num(q.get("offer_price")),
+        bid_qty=_int(q.get("bid_quantity")),
+        ask_qty=_int(q.get("offer_quantity")),
+        last=_num(q.get("last_price")),
+        volume=_int(q.get("volume")),
+        open_interest=_int(q.get("open_interest")),
+        last_trade_ts=(
+            datetime.fromtimestamp(last_trade, tz=UTC)
+            if isinstance(last_trade, (int, float)) and last_trade > 0
+            else None
+        ),
+        exchange_ts_is_estimated=True,
+    )
+
+
+def _build_depth(key: str, q: dict[str, Any], received: datetime) -> DepthSnapshot:
+    depth = q.get("depth") or {}
+    return DepthSnapshot(
+        source="groww",
+        instrument_key=key,
+        exchange_ts=received,
+        received_ts=received,
+        bids=_levels(depth.get("buy")),
+        asks=_levels(depth.get("sell")),
+        exchange_ts_is_estimated=True,
+    )

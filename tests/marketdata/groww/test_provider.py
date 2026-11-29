@@ -219,3 +219,11 @@ def test_capabilities_state_the_known_limits():
     caps = p.capabilities
     assert caps.name == "groww" and caps.expired_contracts and caps.live_depth_levels == 5
     assert any("no bid" in n for n in caps.notes)
+
+
+def test_one_request_gives_quote_and_depth():
+    client = FakeClient({"/live-data/quote": QUOTE})
+    p = GrowwProvider(client, now=lambda: NOW)
+    quote, depth = p.get_quote_and_depth("NSE:FNO:NIFTY26D0125600CE")
+    assert len(client.requests) == 1
+    assert quote.last == 140.55 and depth.bids[0].price == 140.5
