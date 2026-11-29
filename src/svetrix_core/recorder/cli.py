@@ -64,8 +64,9 @@ def main(
             chain_issues = sorted(set(chain.issue_codes))
             depth_issues = sorted(set(depth.issue_codes))
             print(f"chain: {chain.recorded} recorded, {chain.failed} failed {chain_issues}")
+            skipped = f" ({depth.skipped})" if depth.skipped else ""
             print(
-                f"depth: {depth.recorded} recorded, {depth.failed} failed {depth.skipped} {depth_issues}"
+                f"depth: {depth.recorded} recorded, {depth.failed} failed{skipped} {depth_issues}"
             )
             print(f"provider state: {recorder.health.state}")
             return 0 if chain.recorded > 0 else 1
