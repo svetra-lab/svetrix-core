@@ -45,7 +45,7 @@ class ProviderCapabilities:
 
 
 class MarketDataProvider(Protocol):
-    """The responsibilities of an adapter. Exact calls differ per provider and live in the adapter."""
+    """The responsibilities of an adapter. Exact calls live in each adapter."""
 
     @property
     def capabilities(self) -> ProviderCapabilities: ...
