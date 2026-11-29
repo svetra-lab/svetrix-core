@@ -28,6 +28,7 @@ class Runner:
         depth_interval: float = 15.0,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], None] = time.sleep,
+        heartbeat: Callable[[str], None] | None = None,
     ) -> None:
         if chain_interval <= 0 or depth_interval <= 0:
             raise ValueError("intervals must be positive")
@@ -38,11 +39,18 @@ class Runner:
         self._depth_every = depth_interval
         self._now = now
         self._sleep = sleep
+        self._heartbeat = heartbeat
         self._was_open = False
         self._next_chain = 0.0
         self._next_depth = 0.0
 
     def step(self) -> float:
+        delay = self._step()
+        if self._heartbeat is not None:
+            self._heartbeat(self._recorder.health.state)
+        return delay
+
+    def _step(self) -> float:
         when = self._now()
         if not self._calendar.is_open(when):
             if self._was_open:

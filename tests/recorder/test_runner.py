@@ -114,3 +114,18 @@ def test_a_holiday_is_idle_all_day(tmp_path):
 def test_intervals_must_be_positive(tmp_path):
     with pytest.raises(ValueError):
         build(tmp_path, chain=0)
+
+
+def test_the_heartbeat_is_called_with_the_provider_state_on_every_step(tmp_path):
+    runner, rec, clock, _ = build(tmp_path)
+    states = []
+
+    class Health:
+        state = "degraded"
+
+    rec.health = Health()
+    runner._heartbeat = states.append
+    runner.step()  # before the open
+    clock.now = datetime(2026, 11, 30, 3, 45, 0, tzinfo=UTC)
+    runner.step()  # in session
+    assert states == ["degraded", "degraded"]
