@@ -18,6 +18,7 @@ svetrix-data = "svetrix_core.data.cli:main"
 [dependency-groups]
 dev = [
   "pytest>=8",
+  "pytest-timeout",
   "ruff>=0.8",
 ]
 bench = [
@@ -47,3 +48,4 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+timeout = 30  # a hung test fails after 30 seconds instead of blocking
