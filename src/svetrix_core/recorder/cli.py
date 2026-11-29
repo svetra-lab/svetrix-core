@@ -50,6 +50,18 @@ def main(
     run.add_argument(
         "--heartbeat-file", help="owner-only file holding a Healthchecks-style https ping URL"
     )
+    back = sub.add_parser(
+        "backfill", help="fetch expired-option candles into the store (resumable)"
+    )
+    back.add_argument("--store", required=True)
+    back.add_argument("--underlying", default="NIFTY")
+    back.add_argument("--from", dest="start", default="2024-01-01", help="first expiry date")
+    back.add_argument("--to", dest="end", help="last expiry date (default: yesterday)")
+    back.add_argument("--sessions", type=int, default=5, help="sessions before each expiry")
+    back.add_argument("--band", type=float, default=0.05, help="strike band around the open")
+    back.add_argument("--stop-at", help="HH:MM IST, stop cleanly at the end of the current group")
+    back.add_argument("--dry-run", action="store_true", help="plan and estimate, fetch nothing")
+    back.add_argument("--credentials", help="folder holding the Groww credential files")
     comp = sub.add_parser("compact", help="merge a finished day's small files into one per dataset")
     comp.add_argument("--store", required=True)
     comp.add_argument("--date", help="YYYY-MM-DD (default: every finished day)")
@@ -59,6 +71,8 @@ def main(
     try:
         if args.command == "compact":
             return _compact(args)
+        if args.command == "backfill":
+            return _backfill(args, provider_factory)
         writer = SnapshotWriter(args.store)
         provider = provider_factory(args.credentials)
         recorder = Recorder(
@@ -101,6 +115,60 @@ def main(
     except SvetrixError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+
+
+def _stop_time(text: str | None):
+    if not text:
+        return None
+    from datetime import datetime, timedelta
+
+    from svetrix_core.recorder.calendar import IST
+
+    hour, minute = (int(x) for x in text.split(":"))
+    now = datetime.now(IST)
+    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return target if target > now else target + timedelta(days=1)
+
+
+def _backfill(args: argparse.Namespace, provider_factory) -> int:
+    from datetime import datetime, timedelta
+
+    from svetrix_core.backfill.plan import build_plan, estimate
+    from svetrix_core.backfill.runner import Backfill
+    from svetrix_core.backfill.store import CandleStore
+    from svetrix_core.recorder.calendar import IST
+
+    store = CandleStore(args.store)
+    provider = provider_factory(args.credentials)
+    end = date.fromisoformat(args.end) if args.end else datetime.now(IST).date() - timedelta(days=1)
+    print("planning (lists expiries and contracts, a few minutes)...")
+    groups = build_plan(
+        provider,
+        args.underlying,
+        date.fromisoformat(args.start),
+        end,
+        sessions=args.sessions,
+        band=args.band,
+        log=print,
+    )
+    todo = [g for g in groups if not store.is_done(g)]
+    requests, hours = estimate(todo)
+    print(f"{len(groups)} groups, {len(groups) - len(todo)} already done, {len(todo)} to do")
+    print(f"{requests} requests, about {hours:.1f} hours at 2 a second")
+    if args.dry_run:
+        return 0
+    report = Backfill(
+        provider,
+        store,
+        stop_at=_stop_time(args.stop_at),
+        log_path=store.root / "backfill-events.jsonl",
+    ).run(groups)
+    print(
+        f"done {report.groups_done}, skipped {report.groups_skipped}, requests {report.requests}, "
+        f"candles {report.candles}, failed contracts {report.failed_contracts}"
+        + (f", stopped: {report.stopped}" if report.stopped else "")
+    )
+    return 0 if not report.errors else 1
 
 
 def _compact(args: argparse.Namespace) -> int:
