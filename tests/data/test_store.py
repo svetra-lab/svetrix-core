@@ -69,3 +69,13 @@ def test_dataset_is_ordered_across_days(tmp_path, good_rows):
 
 def test_empty_store_reads_as_empty_frame(tmp_path):
     assert read_dataset(tmp_path / "none").equals(pl.DataFrame())
+
+
+def test_a_folder_inside_a_git_repository_is_refused(tmp_path):
+    from svetrix_core.data.store import assert_outside_git
+
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    with pytest.raises(StoreError, match="inside the git repository"):
+        assert_outside_git(repo / "data" / "deep")
+    assert_outside_git(tmp_path / "elsewhere")  # no error

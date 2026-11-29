@@ -28,6 +28,16 @@ class StoreError(SvetrixError):
     """The store would be changed in a way the caller did not approve."""
 
 
+def assert_outside_git(path: str | Path) -> None:
+    """Refuse a data folder inside any git repository: recorded data must never be committed."""
+    resolved = Path(path).expanduser().resolve()
+    for parent in (resolved, *resolved.parents):
+        if (parent / ".git").exists():
+            raise StoreError(
+                f"{resolved} is inside the git repository {parent}; use a folder outside"
+            )
+
+
 def dataset_dir(root: str | Path) -> Path:
     return Path(root) / DATASET
 
