@@ -6,6 +6,10 @@ import time
 from collections.abc import Callable
 
 
+# Float slack: after sleeping exactly the computed delay the bucket can sit a hair under 1.
+_EPS = 1e-9
+
+
 class RateLimiter:
     """Allow ``rate`` calls a second, with bursts of up to ``burst``. ``acquire`` blocks."""
 
@@ -32,8 +36,8 @@ class RateLimiter:
             now = self._clock()
             self._tokens = min(self._burst, self._tokens + (now - self._last) * self._rate)
             self._last = now
-            if self._tokens >= 1.0:
-                self._tokens -= 1.0
+            if self._tokens >= 1.0 - _EPS:
+                self._tokens = max(0.0, self._tokens - 1.0)
                 return waited
             delay = (1.0 - self._tokens) / self._rate
             self._sleep(delay)
