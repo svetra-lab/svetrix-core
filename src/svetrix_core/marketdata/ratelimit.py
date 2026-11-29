@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
-
 # Float slack: after sleeping exactly the computed delay the bucket can sit a hair under 1.
 _EPS = 1e-9
 
