@@ -47,3 +47,14 @@ uv run svetrix-record run --store ~/svetrix-data/recorded --holidays ~/svetrix-d
 - Bad data is stored with its issue codes and a `valid` flag. Nothing is repaired.
 - `holidays.txt` has one `YYYY-MM-DD` per line, with `#` comments. Session hours change to 15:45 on 7 December 2026.
 - The recorder never places orders. There is no order call anywhere in Svetrix.
+
+## Monitoring and compaction
+- **Heartbeat.** Put a Healthchecks.io style ping URL (https) in an owner-only file, for example `~/.config/svetrix/healthcheck-url` (`chmod 600`), and add `--heartbeat-file ~/.config/svetrix/healthcheck-url` to `svetrix-record run`. The recorder pings the URL every minute, all day (so the monitor can tell when the process stops), and pings `<url>/fail` when the provider is down. A failed ping never stops the recorder. Set the check's period to 1 minute with a few minutes of grace.
+- **Compaction.** The recorder writes small files. After a day ends, merge them into one file per dataset:
+
+```sh
+uv run svetrix-record compact --store ~/svetrix-data/recorded            # every finished day
+uv run svetrix-record compact --store ~/svetrix-data/recorded --date 2026-11-27
+```
+
+  It refuses today's date unless `--force`, verifies the merged file before deleting any part, and is safe to re-run after a crash. Read a day with `svetrix_core.recorder.compact.read_recorded(store, "chain", day)`.
