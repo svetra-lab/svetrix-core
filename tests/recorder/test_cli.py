@@ -40,3 +40,31 @@ def test_exit_code_is_one_when_nothing_was_recorded(tmp_path):
             raise ProviderUnavailable("down")
 
     assert main(["run", "--store", str(tmp_path / "s"), "--once"], lambda _: Down(Clock())) == 1
+
+
+def test_compact_command_merges_a_past_day(tmp_path, capsys):
+
+    from tests.recorder.test_compact import DAY, fill, parts
+
+    store = tmp_path / "store"
+    fill(store, n=3)
+    assert parts(store)
+    assert main(["compact", "--store", str(store), "--date", DAY.isoformat()]) == 0
+    assert "compacted" in capsys.readouterr().out and parts(store) == []
+
+
+def test_compact_without_a_date_handles_every_finished_day(tmp_path, capsys):
+    from tests.recorder.test_compact import fill, parts
+
+    store = tmp_path / "store"
+    fill(store, n=2)
+    assert main(["compact", "--store", str(store)]) == 0
+    assert parts(store) == []
+
+
+def test_a_bad_heartbeat_file_is_reported(tmp_path, capsys):
+    hb = tmp_path / "hb"
+    hb.write_text("https://x.example/y")
+    hb.chmod(0o644)
+    assert main(["run", "--store", str(tmp_path / "s"), "--heartbeat-file", str(hb)], factory) == 2
+    assert "readable by other users" in capsys.readouterr().err

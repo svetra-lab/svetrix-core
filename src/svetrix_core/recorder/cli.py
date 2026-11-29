@@ -9,11 +9,14 @@ import argparse
 import signal
 import sys
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 from svetrix_core.common.errors import SvetrixError
 from svetrix_core.recorder.calendar import TradingCalendar, load_holidays
+from svetrix_core.recorder.compact import compact_all_finished_days, compact_day
+from svetrix_core.recorder.heartbeat import Heartbeat, load_heartbeat_url
 from svetrix_core.recorder.recorder import Recorder, RecorderConfig
 from svetrix_core.recorder.runner import Runner
 from svetrix_core.recorder.writer import SnapshotWriter
@@ -44,9 +47,18 @@ def main(
     run.add_argument("--holidays", help="file with one YYYY-MM-DD holiday per line")
     run.add_argument("--credentials", help="folder holding the Groww credential files")
     run.add_argument("--once", action="store_true", help="record one round now and exit")
+    run.add_argument(
+        "--heartbeat-file", help="owner-only file holding a Healthchecks-style https ping URL"
+    )
+    comp = sub.add_parser("compact", help="merge a finished day's small files into one per dataset")
+    comp.add_argument("--store", required=True)
+    comp.add_argument("--date", help="YYYY-MM-DD (default: every finished day)")
+    comp.add_argument("--force", action="store_true", help="also compact a day that is not over")
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "compact":
+            return _compact(args)
         writer = SnapshotWriter(args.store)
         provider = provider_factory(args.credentials)
         recorder = Recorder(
@@ -71,8 +83,14 @@ def main(
             print(f"provider state: {recorder.health.state}")
             return 0 if chain.recorded > 0 else 1
         holidays = load_holidays(args.holidays) if args.holidays else frozenset()
+        beat = Heartbeat(load_heartbeat_url(args.heartbeat_file)) if args.heartbeat_file else None
         runner = Runner(
-            recorder, writer, TradingCalendar(holidays), args.chain_interval, args.depth_interval
+            recorder,
+            writer,
+            TradingCalendar(holidays),
+            args.chain_interval,
+            args.depth_interval,
+            heartbeat=beat,
         )
         stop = {"flag": False}
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -83,6 +101,20 @@ def main(
     except SvetrixError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+
+
+def _compact(args: argparse.Namespace) -> int:
+    from svetrix_core.data.store import assert_outside_git
+
+    assert_outside_git(args.store)
+    if args.date:
+        results = compact_day(args.store, date.fromisoformat(args.date), force=args.force)
+    else:
+        results = compact_all_finished_days(args.store)
+    rows = sum(r.rows for r in results)
+    merged = sum(r.parts_merged for r in results)
+    print(f"compacted {len(results)} folder(s), {merged} parts, {rows} rows")
+    return 0
 
 
 if __name__ == "__main__":
