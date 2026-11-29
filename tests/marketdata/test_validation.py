@@ -1,0 +1,156 @@
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+
+from svetrix_core.marketdata.records import ChainRow, ChainSnapshot, Quote
+from svetrix_core.marketdata.validation import (
+    Limits,
+    check_chain,
+    check_jump,
+    check_quote,
+    check_timestamps,
+)
+
+NOW = datetime(2026, 1, 5, 10, 0, 0, tzinfo=UTC)
+EXPIRY = date(2026, 1, 13)
+SPOT = 25000.0
+
+
+def q(**over):
+    base = dict(
+        source="s", instrument_key="K", exchange_ts=NOW, received_ts=NOW, bid=100.0, ask=101.0
+    )
+    base.update(over)
+    return Quote(**base)
+
+
+def codes(issues):
+    return [i.code for i in issues]
+
+
+def test_a_good_quote_has_no_issues():
+    assert check_quote(q(), NOW) == []
+
+
+@pytest.mark.parametrize(
+    ("over", "code"),
+    [
+        ({"bid": 102.0}, "crossed_quote"),
+        ({"bid": float("nan")}, "non_finite_price"),
+        ({"last": float("inf")}, "non_finite_price"),
+        ({"bid": 0.0}, "non_positive_price"),
+        ({"ask": -1.0}, "non_positive_price"),
+        ({"volume": -5}, "negative_quantity"),
+        ({"exchange_ts": NOW - timedelta(seconds=30)}, "stale_quote"),
+        ({"exchange_ts": NOW + timedelta(seconds=10)}, "clock_skew"),
+    ],
+)
+def test_bad_quotes_are_blocked(over, code):
+    assert code in codes(check_quote(q(**over), NOW))
+
+
+def test_limits_are_configurable():
+    old = q(exchange_ts=NOW - timedelta(seconds=30))
+    assert check_quote(old, NOW, Limits(max_quote_age_s=60)) == []
+
+
+def test_timestamps_must_strictly_increase():
+    a, b = NOW, NOW + timedelta(seconds=1)
+    assert check_timestamps([a, b]) == []
+    assert codes(check_timestamps([a, a])) == ["duplicate_timestamp"]
+    assert codes(check_timestamps([b, a])) == ["non_monotonic_timestamp"]
+
+
+def test_a_big_jump_is_held_not_accepted():
+    assert codes(check_jump(100.0, 140.0)) == ["jump_hold"]
+    assert check_jump(100.0, 110.0) == []
+    assert check_jump(0.0, 5.0) == []  # no basis for comparison, nothing to hold
+
+
+def row(strike, side, bid, ask, iv=0.15, **over):
+    return ChainRow(strike=strike, option_type=side, bid=bid, ask=ask, implied_vol=iv, **over)
+
+
+def chain(rows, **over):
+    base = dict(
+        source="s",
+        underlying="NIFTY",
+        expiry=EXPIRY,
+        spot=SPOT,
+        exchange_ts=NOW,
+        received_ts=NOW,
+        rows=tuple(rows),
+    )
+    base.update(over)
+    return ChainSnapshot(**base)
+
+
+def good_rows():
+    # Calls fall and puts rise with strike. C - P ~ S - K at each strike (parity holds).
+    return [
+        row(24900.0, "CE", 160.0, 162.0),
+        row(24900.0, "PE", 60.0, 62.0),
+        row(25000.0, "CE", 100.0, 102.0),
+        row(25000.0, "PE", 100.0, 102.0),
+        row(25100.0, "CE", 60.0, 62.0),
+        row(25100.0, "PE", 160.0, 162.0),
+    ]
+
+
+def test_a_good_chain_passes():
+    result = check_chain(chain(good_rows()), NOW)
+    assert result.ok and result.issues == []
+
+
+def test_expired_chain_is_blocked():
+    result = check_chain(chain(good_rows(), expiry=date(2026, 1, 2)), NOW)
+    assert not result.ok and "expired_contract" in result.codes()
+
+
+def test_empty_and_stale_chains_are_blocked():
+    assert "empty_chain" in check_chain(chain([]), NOW).codes()
+    assert (
+        "stale_chain"
+        in check_chain(chain(good_rows(), exchange_ts=NOW - timedelta(minutes=5)), NOW).codes()
+    )
+
+
+def test_bad_rows_are_blocked():
+    rows = good_rows() + [row(25200.0, "XX", 1.0, 2.0), row(25000.0, "CE", 100.0, 102.0)]
+    codes_found = check_chain(chain(rows), NOW).codes()
+    assert "bad_option_type" in codes_found and "duplicate_row" in codes_found
+
+
+def test_iv_bounds_are_enforced():
+    rows = [*good_rows(), row(25200.0, "CE", 20.0, 21.0, iv=9.0)]
+    assert "iv_out_of_bounds" in check_chain(chain(rows), NOW).codes()
+
+
+def test_wide_spread_is_a_warning_not_a_block():
+    rows = [*good_rows(), row(25200.0, "CE", 10.0, 20.0)]
+    result = check_chain(chain(rows), NOW)
+    assert "wide_spread" in result.codes()
+    wide = next(i for i in result.issues if i.code == "wide_spread")
+    assert wide.severity == "warn"
+
+
+def test_strike_monotonicity_is_enforced():
+    rows = good_rows()
+    rows[4] = row(25100.0, "CE", 300.0, 302.0)  # call dearer at a higher strike
+    assert "call_not_decreasing" in check_chain(chain(rows), NOW).codes()
+    rows = good_rows()
+    rows[1] = row(24900.0, "PE", 300.0, 302.0)  # put dearer at a lower strike
+    assert "put_not_increasing" in check_chain(chain(rows), NOW).codes()
+
+
+def test_parity_break_is_a_warning():
+    rows = good_rows()
+    rows[2] = row(25000.0, "CE", 500.0, 502.0)
+    result = check_chain(chain(rows), NOW)
+    assert "parity_break" in result.codes()
+    assert all(i.severity == "warn" for i in result.issues if i.code == "parity_break")
+
+
+def test_crossed_chain_row_is_blocked():
+    rows = [*good_rows(), row(25200.0, "CE", 50.0, 40.0)]
+    assert "crossed_quote" in check_chain(chain(rows), NOW).codes()
