@@ -1,0 +1,88 @@
+"""``svetrix-record``: run the recorder against Groww, or record one round and exit.
+
+Read-only. The command never places an order and holds no order-capable code path.
+"""
+
+from __future__ import annotations
+
+import argparse
+import signal
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from svetrix_core.common.errors import SvetrixError
+from svetrix_core.recorder.calendar import TradingCalendar, load_holidays
+from svetrix_core.recorder.recorder import Recorder, RecorderConfig
+from svetrix_core.recorder.runner import Runner
+from svetrix_core.recorder.writer import SnapshotWriter
+
+
+def _groww_provider(credentials_dir: str | None) -> Any:
+    from svetrix_core.marketdata.groww.client import GrowwClient
+    from svetrix_core.marketdata.groww.credentials import load_credentials
+    from svetrix_core.marketdata.groww.provider import GrowwProvider
+
+    return GrowwProvider(GrowwClient(load_credentials(credentials_dir)))
+
+
+def main(
+    argv: list[str] | None = None, provider_factory: Callable[[str | None], Any] = _groww_provider
+) -> int:
+    parser = argparse.ArgumentParser(prog="svetrix-record", description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("run", help="record during market hours, idle outside them")
+    run.add_argument("--store", required=True, help="data folder (must be outside any git repo)")
+    run.add_argument("--underlying", default="NIFTY")
+    run.add_argument("--expiries", type=int, default=3, help="how many nearest expiries to record")
+    run.add_argument("--depth-strikes", type=int, default=5, help="strikes each side of the money")
+    run.add_argument("--chain-interval", type=float, default=60.0, help="seconds between chains")
+    run.add_argument(
+        "--depth-interval", type=float, default=15.0, help="seconds between depth sweeps"
+    )
+    run.add_argument("--holidays", help="file with one YYYY-MM-DD holiday per line")
+    run.add_argument("--credentials", help="folder holding the Groww credential files")
+    run.add_argument("--once", action="store_true", help="record one round now and exit")
+    args = parser.parse_args(argv)
+
+    try:
+        writer = SnapshotWriter(args.store)
+        provider = provider_factory(args.credentials)
+        recorder = Recorder(
+            provider,
+            writer,
+            RecorderConfig(
+                underlying=args.underlying,
+                n_expiries=args.expiries,
+                depth_strikes_each_side=args.depth_strikes,
+            ),
+        )
+        if args.once:
+            chain = recorder.chain_cycle()
+            depth = recorder.depth_cycle()
+            chain_issues = sorted(set(chain.issue_codes))
+            depth_issues = sorted(set(depth.issue_codes))
+            print(f"chain: {chain.recorded} recorded, {chain.failed} failed {chain_issues}")
+            print(
+                f"depth: {depth.recorded} recorded, {depth.failed} failed {depth.skipped} {depth_issues}"
+            )
+            print(f"provider state: {recorder.health.state}")
+            return 0 if chain.recorded > 0 else 1
+        holidays = load_holidays(args.holidays) if args.holidays else frozenset()
+        runner = Runner(
+            recorder, writer, TradingCalendar(holidays), args.chain_interval, args.depth_interval
+        )
+        stop = {"flag": False}
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda *_: stop.__setitem__("flag", True))
+        print(f"recording {args.underlying} into {Path(args.store).expanduser()} (Ctrl-C to stop)")
+        runner.run(lambda: stop["flag"])
+        return 0
+    except SvetrixError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
