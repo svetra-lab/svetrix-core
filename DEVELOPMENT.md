@@ -58,3 +58,13 @@ uv run svetrix-record compact --store ~/svetrix-data/recorded --date 2026-11-27
 ```
 
   It refuses today's date unless `--force`, verifies the merged file before deleting any part, and is safe to re-run after a crash. Read a day with `svetrix_core.recorder.compact.read_recorded(store, "chain", day)`.
+
+## Backfill of expired-option candles (resumable)
+```sh
+# plan and estimate only (a few minutes, fetches nothing)
+uv run svetrix-record backfill --store ~/svetrix-data/recorded --from 2024-01-01 --dry-run
+
+# run overnight, stop cleanly at 08:30 IST so it never overlaps the open
+nohup caffeinate -i uv run svetrix-record backfill --store ~/svetrix-data/recorded --from 2024-01-01 --stop-at 08:30 > ~/svetrix-data/backfill.log 2>&1 &
+```
+For every expiry from the start date, the last 5 sessions before expiry, calls and puts within 5% of that day's NIFTY open, one-minute candles. Output: `candles/underlying=NIFTY/expiry=E/trade_date=D.parquet` plus a manifest. A finished day is never redone, so re-running resumes. History requests are limited to 2 a second. If Groww keeps failing, the run stops without writing a half-fetched day. Candle open interest is not stored (it does not match NSE's). The first real plan (2026-11-29): 755 groups, 66,647 requests, about 9.3 hours.
