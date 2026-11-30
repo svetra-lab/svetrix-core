@@ -124,12 +124,19 @@ def test_malformed_chain_is_a_data_error(payload):
         p.get_option_chain("NIFTY", date(2026, 12, 1))
 
 
-def test_quote_mapping_treats_zero_as_no_value_and_parses_last_trade_time():
+def test_quote_takes_bid_and_ask_from_the_best_depth_level_when_its_own_fields_are_empty():
     p, _ = provider({"/live-data/quote": QUOTE})
     (q,) = p.get_quotes(["NSE:FNO:NIFTY26D0125600CE"])
-    assert q.bid is None and q.ask is None and q.last == 140.55 and q.volume == 1433557
+    assert (q.bid, q.ask, q.bid_qty, q.ask_qty) == (140.5, 140.7, 650, 325)
+    assert q.last == 140.55 and q.volume == 1433557
     assert q.last_trade_ts == datetime.fromtimestamp(1795774199, tz=UTC)
     assert q.exchange_ts_is_estimated and check_quote(q, NOW + timedelta(days=1)) == []
+
+
+def test_quote_without_depth_has_no_bid_or_ask():
+    p, _ = provider({"/live-data/quote": {**QUOTE, "depth": {"buy": [], "sell": []}}})
+    (q,) = p.get_quotes(["NSE:FNO:NIFTY26D0125600CE"])
+    assert q.bid is None and q.ask is None and q.bid_qty is None and q.ask_qty is None
 
 
 def test_quote_request_parameters():

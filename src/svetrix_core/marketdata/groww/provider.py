@@ -291,17 +291,26 @@ def _candle(key: str, interval: str, raw: Any) -> Candle:
         raise ProviderDataError("unexpected candle row") from exc
 
 
+def _best(raw: Any) -> DepthLevel | None:
+    levels = _levels(raw)
+    return levels[0] if levels else None
+
+
 def _build_quote(key: str, q: dict[str, Any], received: datetime) -> Quote:
     last_trade = q.get("last_trade_time")
+    depth = q.get("depth") or {}
+    best_bid, best_ask = _best(depth.get("buy")), _best(depth.get("sell"))
     return Quote(
         source="groww",
         instrument_key=key,
         exchange_ts=received,
         received_ts=received,
-        bid=_num(q.get("bid_price")),
-        ask=_num(q.get("offer_price")),
-        bid_qty=_int(q.get("bid_quantity")),
-        ask_qty=_int(q.get("offer_quantity")),
+        # The quote's own bid and offer fields are empty in live data (2026-11-30); the best depth
+        # level carries the same information.
+        bid=_num(q.get("bid_price")) or (best_bid.price if best_bid else None),
+        ask=_num(q.get("offer_price")) or (best_ask.price if best_ask else None),
+        bid_qty=_int(q.get("bid_quantity")) or (best_bid.quantity if best_bid else None),
+        ask_qty=_int(q.get("offer_quantity")) or (best_ask.quantity if best_ask else None),
         last=_num(q.get("last_price")),
         volume=_int(q.get("volume")),
         open_interest=_int(q.get("open_interest")),
