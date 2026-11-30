@@ -18,6 +18,7 @@ import httpx
 from svetrix_core.marketdata.groww.credentials import GrowwCredentials
 from svetrix_core.marketdata.providers import (
     ProviderAuthError,
+    ProviderBadRequest,
     ProviderDataError,
     ProviderLimit,
     ProviderUnavailable,
@@ -39,7 +40,7 @@ def last_reset(now: datetime) -> datetime:
     return boundary
 
 
-_RETRY_AFTER_429_S = 1.0
+_RETRY_PAUSES_S = (1.0, 2.0)
 
 
 def _error_text(body: Any) -> str:
@@ -152,7 +153,8 @@ class GrowwClient:
         except ValueError:
             raise ProviderDataError(f"provider returned non-JSON (HTTP {code})") from None
         if code >= 400:
-            raise ProviderDataError(f"provider returned HTTP {code}{_error_text(body)}")
+            message = f"provider returned HTTP {code}{_error_text(body)}"
+            raise (ProviderBadRequest if code == 400 else ProviderDataError)(message)
         if isinstance(body, dict) and body.get("status") == "FAILURE":
             err = body.get("error") or {}
             raise ProviderDataError(f"provider reported failure: {err.get('code', '?')}")
@@ -163,13 +165,22 @@ class GrowwClient:
     def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         """GET a read-only path and return the decoded payload.
 
-        A 429 is retried once after a short pause; a second one is raised for the caller to count.
+        Rate limits, timeouts and (on live paths) a 400 are retried up to twice after a pause,
+        because they cleared on the next try in the 2026-11-30 session. A 400 on a history path
+        is a real bad range and is raised at once. The last failure is raised for the caller.
         """
-        try:
-            return self._get(path, params)
-        except ProviderLimit:
-            self._sleep(_RETRY_AFTER_429_S)
-            return self._get(path, params)
+        history = path.startswith("/historical/")
+        for pause in (*_RETRY_PAUSES_S, None):
+            try:
+                return self._get(path, params)
+            except (ProviderLimit, ProviderUnavailable) as exc:
+                if pause is None or isinstance(exc, ProviderAuthError):
+                    raise
+            except ProviderBadRequest:
+                if pause is None or history:
+                    raise
+            self._sleep(pause)
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         for attempt in (1, 2):

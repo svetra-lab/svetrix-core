@@ -7,6 +7,7 @@ from svetrix_core.marketdata.groww.client import GrowwClient, last_reset
 from svetrix_core.marketdata.groww.credentials import GrowwCredentials
 from svetrix_core.marketdata.providers import (
     ProviderAuthError,
+    ProviderBadRequest,
     ProviderDataError,
     ProviderLimit,
     ProviderUnavailable,
@@ -117,8 +118,6 @@ def test_a_stale_token_triggers_one_relogin_and_retry():
     ("status", "error"),
     [
         (403, ProviderAuthError),
-        (500, ProviderUnavailable),
-        (503, ProviderUnavailable),
         (404, ProviderDataError),
     ],
 )
@@ -162,6 +161,7 @@ def test_timeouts_are_unavailable(exc):
         http=httpx.Client(transport=httpx.MockTransport(boom)),
         clock=Clock(utc(2026, 11, 30, 4, 0)),
         limiter=RateLimiter(rate=1000.0, burst=1000),
+        sleep=lambda s: None,
     )
     with pytest.raises(ProviderUnavailable):
         client.get("/x")
@@ -255,16 +255,63 @@ def test_a_single_429_is_retried_after_a_pause():
     assert sleeps == [1.0]
 
 
-def test_a_second_429_is_raised():
+def test_a_429_that_persists_is_raised_after_two_retries():
     sleeps = []
-    client = _client_answering([(429, {}), (429, {})], sleeps)
+    client = _client_answering([(429, {}), (429, {}), (429, {})], sleeps)
     with pytest.raises(ProviderLimit):
         client.get("/x")
-    assert len(sleeps) == 1
+    assert sleeps == [1.0, 2.0]
+
+
+def test_a_transient_400_on_a_live_path_is_retried():
+    sleeps = []
+    answers = [(400, {"status": "FAILURE"}), (200, {"payload": {"ok": 1}})]
+    client = _client_answering(answers, sleeps)
+    assert client.get("/live-data/quote") == {"ok": 1}
+    assert sleeps == [1.0]
+
+
+def test_a_persistent_400_on_a_live_path_is_raised_after_two_retries():
+    sleeps = []
+    client = _client_answering([(400, {})] * 3, sleeps)
+    with pytest.raises(ProviderBadRequest):
+        client.get("/live-data/quote")
+    assert sleeps == [1.0, 2.0]
+
+
+def test_a_400_on_a_history_path_is_raised_at_once():
+    sleeps = []
+    client = _client_answering([(400, {})], sleeps)
+    with pytest.raises(ProviderBadRequest):
+        client.get("/historical/candles")
+    assert sleeps == []
+
+
+def test_a_server_error_is_retried_then_raised():
+    sleeps = []
+    client = _client_answering([(500, {}), (200, {"payload": 1})], sleeps)
+    assert client.get("/x") == 1
+    assert sleeps == [1.0]
+
+
+def test_a_refused_credential_is_never_retried():
+    sleeps = []
+    client = _client_answering([(403, {})], sleeps)
+    with pytest.raises(ProviderAuthError):
+        client.get("/x")
+    assert sleeps == []
 
 
 def test_a_400_keeps_the_providers_message():
     body = {"status": "FAILURE", "error": {"code": "GA001", "message": "Invalid trading symbol"}}
-    client = _client_answering([(400, body)], [])
+    client = _client_answering([(400, body)] * 3, [])
     with pytest.raises(ProviderDataError, match="Invalid trading symbol"):
         client.get("/x")
+
+
+def test_a_persistent_server_error_is_raised_after_two_retries():
+    sleeps = []
+    client = _client_answering([(503, {})] * 3, sleeps)
+    with pytest.raises(ProviderUnavailable):
+        client.get("/x")
+    assert sleeps == [1.0, 2.0]
