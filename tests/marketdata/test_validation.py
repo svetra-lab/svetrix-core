@@ -182,3 +182,28 @@ def test_traded_contracts_still_trigger_structure_alarms():
         ChainRow(25100.0, "CE", last=300.0, volume=10),
     ]
     assert "call_not_decreasing" in check_chain(chain(rows), NOW).codes()
+
+
+def test_stale_last_prices_within_the_slack_are_not_a_structure_alarm():
+    # Last trades taken at different moments: a call 40 rupees dearer one strike up, spot ~0.2%.
+    rows = [
+        ChainRow(25000.0, "CE", last=1000.0, volume=10),
+        ChainRow(25050.0, "CE", last=1040.0, volume=10),
+    ]
+    assert "call_not_decreasing" not in check_chain(chain(rows), NOW).codes()
+
+
+def test_tick_noise_on_cheap_puts_is_not_a_structure_alarm():
+    rows = [
+        ChainRow(21000.0, "PE", last=0.35, volume=100),
+        ChainRow(21250.0, "PE", last=0.30, volume=100),
+    ]
+    assert "put_not_increasing" not in check_chain(chain(rows), NOW).codes()
+
+
+def test_placeholder_iv_is_a_warning_not_a_block():
+    rows = [*good_rows(), ChainRow(23000.0, "CE", last=2865.0, volume=16, implied_vol=0.0001)]
+    result = check_chain(chain(rows), NOW)
+    assert "iv_not_computed" in result.codes()
+    assert "iv_out_of_bounds" not in result.codes()
+    assert all(i.severity == "warn" for i in result.issues if i.code == "iv_not_computed")

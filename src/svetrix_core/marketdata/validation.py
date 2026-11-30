@@ -30,6 +30,11 @@ class Limits:
     max_iv: float = 3.00  # 300%
     parity_tolerance: float = 0.01  # |C - P - (S - K)| as a fraction of spot (warning)
     monotonic_tolerance: float = 0.5  # rupees of slack for strike monotonicity
+    # Chain prices are last trades, taken at different moments, so neighbouring strikes can be out
+    # of order by about the spot's move in between. Seen 2026-11-30: 76 of 76 cycles flagged
+    # without this. Slack as a fraction of spot; only a larger break is a real error.
+    last_price_slack: float = 0.005
+    placeholder_iv: float = 0.0005  # Groww sends 0.0001 when it cannot solve a contract
 
 
 @dataclass(frozen=True)
@@ -160,7 +165,9 @@ def check_chain(snap: ChainSnapshot, now: datetime, limits: Limits = Limits()) -
         if mid is not None and (row.ask - row.bid) / mid > limits.max_spread_fraction:
             add(Issue("wide_spread", WARN, "spread above the limit; exclude from surfaces", rkey))
         iv = row.implied_vol
-        if iv is not None and (_bad(iv) or not limits.min_iv <= iv <= limits.max_iv):
+        if iv is not None and not _bad(iv) and iv <= limits.placeholder_iv:
+            add(Issue("iv_not_computed", WARN, "provider sent a placeholder volatility", rkey))
+        elif iv is not None and (_bad(iv) or not limits.min_iv <= iv <= limits.max_iv):
             add(Issue("iv_out_of_bounds", BLOCK, f"implied volatility {iv}", rkey))
 
     result.issues.extend(_strike_structure(snap, key, limits))
@@ -181,7 +188,7 @@ def _strike_structure(snap: ChainSnapshot, key: str, limits: Limits) -> list[Iss
     live = [r for r in snap.rows if r.volume is None or r.volume > 0]
     calls = sorted((r for r in live if r.option_type == "CE"), key=lambda r: r.strike)
     puts = sorted((r for r in live if r.option_type == "PE"), key=lambda r: r.strike)
-    tol = limits.monotonic_tolerance
+    tol = max(limits.monotonic_tolerance, limits.last_price_slack * snap.spot)
     for a, b in zip(calls, calls[1:], strict=False):
         pa, pb = _price(a), _price(b)
         if pa is not None and pb is not None and pb > pa + tol:
