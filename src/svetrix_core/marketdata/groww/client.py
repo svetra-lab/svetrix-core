@@ -39,6 +39,18 @@ def last_reset(now: datetime) -> datetime:
     return boundary
 
 
+_RETRY_AFTER_429_S = 1.0
+
+
+def _error_text(body: Any) -> str:
+    """The provider's own error message for a failed request, short, or an empty string."""
+    if not isinstance(body, dict):
+        return ""
+    err = body.get("error") if isinstance(body.get("error"), dict) else body
+    text = err.get("message") or err.get("code") or ""
+    return f": {str(text)[:120]}" if text else ""
+
+
 class GrowwClient:
     def __init__(
         self,
@@ -47,6 +59,7 @@ class GrowwClient:
         http: httpx.Client | None = None,
         clock: Callable[[], float] = time.time,
         limiter: RateLimiter | None = None,
+        sleep: Callable[[float], None] = time.sleep,
         history_limiter: RateLimiter | None = None,
         base_url: str = BASE_URL,
         max_logins_per_day: int = 20,
@@ -55,7 +68,10 @@ class GrowwClient:
         self._credentials = credentials
         self._http = http or httpx.Client(timeout=timeout)
         self._clock = clock
-        self._limiter = limiter or RateLimiter(rate=5.0, burst=5)
+        self._sleep = sleep
+        # Groww's documented limit is 5 a second. Observed 2026-11-30: running at that limit drew
+        # 429s at the open, so keep headroom.
+        self._limiter = limiter or RateLimiter(rate=4.0, burst=2)
         # Observed 2026-11-29: the history endpoint refused rapid calls after about nine in 1.5 s.
         # Be gentler there unless a limiter is injected (tests).
         self._history_limiter = history_limiter or (
@@ -136,7 +152,7 @@ class GrowwClient:
         except ValueError:
             raise ProviderDataError(f"provider returned non-JSON (HTTP {code})") from None
         if code >= 400:
-            raise ProviderDataError(f"provider returned HTTP {code}")
+            raise ProviderDataError(f"provider returned HTTP {code}{_error_text(body)}")
         if isinstance(body, dict) and body.get("status") == "FAILURE":
             err = body.get("error") or {}
             raise ProviderDataError(f"provider reported failure: {err.get('code', '?')}")
@@ -145,7 +161,17 @@ class GrowwClient:
         return body
 
     def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        """GET a read-only path and return the decoded payload."""
+        """GET a read-only path and return the decoded payload.
+
+        A 429 is retried once after a short pause; a second one is raised for the caller to count.
+        """
+        try:
+            return self._get(path, params)
+        except ProviderLimit:
+            self._sleep(_RETRY_AFTER_429_S)
+            return self._get(path, params)
+
+    def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         for attempt in (1, 2):
             token = self._ensure_token()
             limiter = self._history_limiter if path.startswith("/historical/") else self._limiter

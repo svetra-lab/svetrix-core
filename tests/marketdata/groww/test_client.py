@@ -65,7 +65,11 @@ def make(server=None, now=None):
     clock = Clock(now or utc(2026, 11, 30, 4, 0))  # 09:30 IST on a Monday
     http = httpx.Client(transport=httpx.MockTransport(server))
     limiter = RateLimiter(rate=1000.0, burst=1000)
-    return GrowwClient(CREDS, http=http, clock=clock, limiter=limiter), server, clock
+    return (
+        GrowwClient(CREDS, http=http, clock=clock, limiter=limiter, sleep=lambda s: None),
+        server,
+        clock,
+    )
 
 
 def test_logs_in_once_and_reuses_the_token():
@@ -112,7 +116,6 @@ def test_a_stale_token_triggers_one_relogin_and_retry():
 @pytest.mark.parametrize(
     ("status", "error"),
     [
-        (429, ProviderLimit),
         (403, ProviderAuthError),
         (500, ProviderUnavailable),
         (503, ProviderUnavailable),
@@ -224,3 +227,44 @@ def test_history_requests_use_the_slower_limiter():
     client.get("/historical/candles")
     client.get("/option-chain/exchange/NSE/underlying/NIFTY")
     assert slept == ["live", "history", "live"]
+
+
+def _client_answering(answers, sleeps):
+    """A client whose data endpoint returns the given (status, json) answers in turn."""
+    pending = list(answers)
+
+    def handler(request):
+        if request.url.path.endswith("/token/api/access"):
+            return httpx.Response(200, json={"token": "t"})
+        status, body = pending.pop(0)
+        return httpx.Response(status, json=body)
+
+    return GrowwClient(
+        CREDS,
+        http=httpx.Client(transport=httpx.MockTransport(handler)),
+        clock=Clock(utc(2026, 11, 30, 4, 0)),
+        limiter=RateLimiter(rate=1000.0, burst=1000),
+        sleep=sleeps.append,
+    )
+
+
+def test_a_single_429_is_retried_after_a_pause():
+    sleeps = []
+    client = _client_answering([(429, {}), (200, {"payload": {"ok": 1}})], sleeps)
+    assert client.get("/x") == {"ok": 1}
+    assert sleeps == [1.0]
+
+
+def test_a_second_429_is_raised():
+    sleeps = []
+    client = _client_answering([(429, {}), (429, {})], sleeps)
+    with pytest.raises(ProviderLimit):
+        client.get("/x")
+    assert len(sleeps) == 1
+
+
+def test_a_400_keeps_the_providers_message():
+    body = {"status": "FAILURE", "error": {"code": "GA001", "message": "Invalid trading symbol"}}
+    client = _client_answering([(400, body)], [])
+    with pytest.raises(ProviderDataError, match="Invalid trading symbol"):
+        client.get("/x")
