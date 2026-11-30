@@ -14,7 +14,6 @@ import csv
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from importlib import resources
 from pathlib import Path
 
 from svetrix_core.common.errors import SvetrixError
@@ -117,11 +116,8 @@ def _load_rows(handle) -> list[RateRow]:
 def load_rates(path: str | Path | None = None) -> RateTable:
     """Load a rate table from a CSV file, or the packaged NSE index-option table."""
     if path is None:
-        with (
-            resources.files("svetrix_core.costs.data")
-            .joinpath("nse_index_options_rates.csv")
-            .open(encoding="utf-8", newline="") as handle
-        ):
-            return RateTable(_load_rows(handle))
+        from svetrix_core.costs.tables import NSE_INDEX_OPTION_ROWS
+
+        return RateTable(list(NSE_INDEX_OPTION_ROWS))
     with open(path, encoding="utf-8", newline="") as handle:
         return RateTable(_load_rows(handle))
