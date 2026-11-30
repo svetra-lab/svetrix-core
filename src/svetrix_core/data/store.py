@@ -20,8 +20,10 @@ import polars as pl
 from svetrix_core.common.errors import SvetrixError
 from svetrix_core.common.hashing import hash_snapshot
 from svetrix_core.data.bhavcopy import LoadReport
+from svetrix_core.data.indices import SeriesReport
 
 DATASET = "bhavcopy_fo"
+INDEX_DATASET = "index_daily"
 
 
 class StoreError(SvetrixError):
@@ -103,3 +105,58 @@ def read_dataset(root: str | Path) -> pl.DataFrame:
 def snapshot_hash(root: str | Path) -> str:
     """Content hash of the whole stored dataset, for citing in a run manifest."""
     return hash_snapshot(dataset_dir(root))
+
+
+def index_dir(root: str | Path) -> Path:
+    return Path(root) / INDEX_DATASET
+
+
+def store_index_series(
+    clean: pl.DataFrame,
+    quarantined: pl.DataFrame,
+    report: SeriesReport,
+    root: str | Path,
+    *,
+    replace: bool = False,
+) -> str:
+    """Write one index or VIX series. Returns ``"written"``, ``"unchanged"`` or ``"replaced"``.
+
+    A series already stored from different source files is refused unless ``replace`` is set.
+    """
+    folder = index_dir(root) / f"series={report.slug}"
+    meta = folder / "report.json"
+    outcome = "written"
+    if meta.exists():
+        old = json.loads(meta.read_text(encoding="utf-8"))
+        if old.get("sources_sha256") == report.sources_sha256:
+            return "unchanged"
+        if not replace:
+            raise StoreError(
+                f"{report.slug} is already stored from different files. "
+                "Pass replace=True to overwrite on purpose."
+            )
+        outcome = "replaced"
+    folder.mkdir(parents=True, exist_ok=True)
+    _atomic_write(
+        folder / "part.parquet", lambda p: clean.sort("date").write_parquet(p, compression="zstd")
+    )
+    qdf = quarantined if not quarantined.is_empty() else pl.DataFrame({"date": []})
+    _atomic_write(folder / "quarantine.parquet", lambda p: qdf.write_parquet(p, compression="zstd"))
+    body = asdict(report)
+    body["first_date"] = report.first_date.isoformat()
+    body["last_date"] = report.last_date.isoformat()
+    _atomic_write(
+        meta, lambda p: Path(p).write_text(json.dumps(body, sort_keys=True, indent=2) + "\n")
+    )
+    return outcome
+
+
+def read_index_series(root: str | Path, slug: str) -> pl.DataFrame:
+    """The stored clean rows of one series, oldest first. Empty if the series is not stored."""
+    file = index_dir(root) / f"series={slug}" / "part.parquet"
+    return pl.read_parquet(file).sort("date") if file.exists() else pl.DataFrame()
+
+
+def index_snapshot_hash(root: str | Path) -> str:
+    """Content hash of every stored index and VIX series, for citing in a run manifest."""
+    return hash_snapshot(index_dir(root))
