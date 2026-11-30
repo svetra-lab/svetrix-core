@@ -252,3 +252,15 @@ def test_one_failure_among_successes_does_not_stop_the_run(tmp_path):
     g = group(n=8)
     report, _, store = run(tmp_path, Scripted({g.symbols[2]: [ProviderUnavailable("x")] * 10}), [g])
     assert report.groups_done == 1 and report.failed_contracts == 1 and store.is_done(g)
+
+
+def test_every_file_has_a_utc_timestamp_column_even_when_empty(tmp_path):
+    store = CandleStore(tmp_path / "s")
+    empty = group()
+    store.write(empty, {}, {})
+    assert pl.read_parquet_schema(store.data_path(empty))["ts"] == pl.Datetime("us", "UTC")
+    other = group()
+    other_store = CandleStore(tmp_path / "t")
+    data = {s: [minute(s, other.trade_date, i) for i in range(2)] for s in other.symbols[:1]}
+    other_store.write(other, data, {})
+    assert pl.read_parquet_schema(other_store.data_path(other))["ts"] == pl.Datetime("us", "UTC")
