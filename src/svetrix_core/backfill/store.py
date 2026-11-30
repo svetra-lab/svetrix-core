@@ -82,7 +82,7 @@ class CandleStore:
                     "symbol": pl.String,
                     "strike": pl.Float64,
                     "option_type": pl.String,
-                    "ts": pl.Datetime("us", "Asia/Kolkata"),
+                    "ts": pl.Datetime("us", "UTC"),
                     "open": pl.Float64,
                     "high": pl.Float64,
                     "low": pl.Float64,
@@ -92,7 +92,11 @@ class CandleStore:
             )
         )
         if not frame.is_empty():
-            frame = frame.sort("symbol", "ts")
+            # Always UTC, whatever zone the provider's timestamps carry, so every file has one
+            # schema and the dataset reads as a whole.
+            frame = frame.with_columns(pl.col("ts").dt.convert_time_zone("UTC")).sort(
+                "symbol", "ts"
+            )
         manifest = {
             "source": "groww",
             "underlying": group.underlying,
