@@ -38,6 +38,10 @@ class ProviderDataError(ProviderError):
     """The provider answered, but not with something this adapter can interpret."""
 
 
+class ProviderBadRequest(ProviderDataError):
+    """HTTP 400. Seen 2026-11-30 about once in a thousand live quotes, and gone on the next try."""
+
+
 @dataclass(frozen=True)
 class ProviderCapabilities:
     name: str
