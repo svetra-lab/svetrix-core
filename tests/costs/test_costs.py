@@ -19,18 +19,18 @@ def test_a_sale_costs_what_the_hand_calculation_says():
     # 2026-12-01, sell 1 lot at 140.55 (turnover 913,575 paise), each line rounded half up:
     #   brokerage 20.00 flat                      = 2,000
     #   STT 0.15% of premium  = 1,370.36          = 1,370
-    #   exchange 0.03503%     =   320.03          =   320
+    #   exchange 0.0355299%   =   324.60          =   325   (NSE/FA/73061, from 1 Mar 2026)
     #   SEBI 0.0001%          =     0.91          =     1
-    #   IPFT 0.0005%          =     4.57          =     5
-    #   GST 18% of (2000 + 320 + 1 + 5 = 2326) = 418.68 = 419
+    #   IPFT 0.0000001%       =     0.0009        =     0   (NSE/FA/73061)
+    #   GST 18% of (2000 + 325 + 1 + 0 = 2326) = 418.68 = 419
     cost = order_cost(load_rates(), date(2026, 12, 1), "sell", PREMIUM)
     assert cost.items == {
         "brokerage": 2000,
         "stt": 1370,
         "stamp_duty": 0,
-        "exchange_txn": 320,
+        "exchange_txn": 325,
         "sebi_fee": 1,
-        "ipft": 5,
+        "ipft": 0,
         "gst": 419,
     }
     assert cost.total == 4115
@@ -39,7 +39,7 @@ def test_a_sale_costs_what_the_hand_calculation_says():
 def test_a_purchase_pays_stamp_duty_not_stt():
     cost = order_cost(load_rates(), date(2026, 12, 1), "buy", PREMIUM)
     assert cost.items["stt"] == 0 and cost.items["stamp_duty"] == 27  # 0.003% = 27.4 paise
-    assert cost.total == 2000 + 27 + 320 + 1 + 5 + 419
+    assert cost.total == 2000 + 27 + 325 + 1 + 0 + 419
 
 
 def test_gst_is_not_charged_on_stt_or_stamp_duty():
@@ -58,8 +58,36 @@ def test_the_stt_rate_follows_the_dates_of_each_change():
 
 
 def test_a_date_with_no_rate_is_an_error_not_zero():
-    with pytest.raises(RateError, match="exchange_txn"):
-        order_cost(load_rates(), date(2024, 2, 1), "sell", PREMIUM)
+    with pytest.raises(RateError, match="no .* rate for 2020-06-01"):
+        order_cost(load_rates(), date(2020, 6, 1), "sell", PREMIUM)
+
+
+def test_the_nse_exchange_and_ipft_charges_follow_the_circulars():
+    table = load_rates()
+
+    def rupees_per_crore(charge, on):
+        return table.rate(charge, "sell", on).rate * 100_000  # a percentage of Rs 1 crore
+
+    # NSE/FA/56129: Rs 53 per lakh (Rs 5,300 per crore) to 31 Mar 2023, then Rs 50 per lakh
+    # (Rs 5,000 per crore). IPFT is Rs 0.01 per crore, then Rs 50 per crore.
+    assert rupees_per_crore("exchange_txn", date(2023, 3, 31)) == Decimal("5300")
+    assert rupees_per_crore("exchange_txn", date(2023, 4, 1)) == Decimal("5000")
+    assert rupees_per_crore("ipft", date(2023, 3, 31)) == Decimal("0.01")
+    assert rupees_per_crore("ipft", date(2023, 4, 1)) == Decimal("50")
+    # NSE/FA/73061: Rs 3,503 and Rs 50 per crore to 28 Feb 2026, then Rs 3,552.99 and Rs 0.01.
+    assert rupees_per_crore("exchange_txn", date(2026, 2, 28)) == Decimal("3503")
+    assert rupees_per_crore("ipft", date(2026, 2, 28)) == Decimal("50")
+    assert rupees_per_crore("exchange_txn", date(2026, 3, 1)) == Decimal("3552.99")
+    assert rupees_per_crore("ipft", date(2026, 3, 1)) == Decimal("0.01")
+
+
+def test_the_march_2026_split_change_leaves_the_total_outflow_at_rs_3553_per_crore():
+    table = load_rates()
+
+    def total(on):
+        return sum(table.rate(c, "sell", on).rate for c in ("exchange_txn", "ipft")) * 100_000
+
+    assert total(date(2026, 2, 28)) == total(date(2026, 3, 1)) == Decimal("3553")
 
 
 def test_the_packaged_table_is_not_called_verified_while_rows_are_unread():
