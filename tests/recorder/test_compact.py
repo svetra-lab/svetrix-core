@@ -1,6 +1,6 @@
 import json
 import shutil
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import polars as pl
 import pytest
@@ -12,6 +12,7 @@ from svetrix_core.marketdata.records import (
     DepthSnapshot,
     Quote,
 )
+from svetrix_core.recorder.calendar import IST
 from svetrix_core.recorder.compact import (
     CompactError,
     compact_all_finished_days,
@@ -71,11 +72,11 @@ def test_compaction_merges_parts_and_keeps_every_row(tmp_path):
 
 
 def test_today_is_refused_unless_forced(tmp_path):
-    today = datetime.now(UTC)
-    fill(tmp_path, n=2, start=today.replace(hour=5, minute=0))
-    day = today.astimezone(
-        tz=__import__("svetrix_core.recorder.calendar", fromlist=["IST"]).IST
-    ).date()
+    # Build the data at midday IST of today's IST date, so the test does not depend on the time of
+    # day it runs (the first version failed between midnight and 05:30 IST).
+    day = datetime.now(UTC).astimezone(IST).date()
+    start = datetime.combine(day, time(12, 0), tzinfo=IST).astimezone(UTC)
+    fill(tmp_path, n=2, start=start)
     with pytest.raises(CompactError, match="not over yet"):
         compact_day(tmp_path, day)
     assert compact_day(tmp_path, day, force=True)
