@@ -210,3 +210,37 @@ def test_a_depth_failure_is_recorded_and_the_sweep_continues(tmp_path):
     report = rec.depth_cycle()
     assert report.failed == 1 and report.recorded == 1
     assert any(e["kind"] == "provider_failure" and e.get("instrument") for e in events(root))
+
+
+def test_a_refused_next_month_lookup_does_not_stop_recording(tmp_path):
+    from svetrix_core.marketdata.providers import ProviderBadRequest
+
+    rec, prov, _, root = setup(tmp_path, n_expiries=2)
+    prov.clock.t = datetime(2026, 12, 1, 4, 0, tzinfo=UTC)  # December: next month is next year
+    real = prov.get_expiries
+    asked = []
+
+    def refuse_next_month(underlying, year, month=None):
+        asked.append((year, month))
+        if len(asked) == 2:
+            raise ProviderBadRequest("provider returned HTTP 400: Year cannot be in the future")
+        return real(underlying, year, month)
+
+    prov.get_expiries = refuse_next_month
+    report = rec.chain_cycle()
+    assert report.failed == 0 and report.recorded == 2 and len(asked) == 2
+
+
+def test_a_refused_current_month_lookup_is_still_a_failure(tmp_path):
+    from svetrix_core.marketdata.providers import ProviderBadRequest
+
+    rec, prov, _, root = setup(tmp_path)
+
+    def refuse(underlying, year, month=None):
+        raise ProviderBadRequest("provider returned HTTP 400: nope")
+
+    prov.get_expiries = refuse
+    report = rec.chain_cycle()
+    assert report.failed >= 1 and [
+        e["step"] for e in events(root) if e["kind"] == "provider_failure"
+    ] == ["expiries"]

@@ -15,7 +15,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Protocol
 
-from svetrix_core.marketdata.providers import HealthTracker, ProviderAuthError, ProviderError
+from svetrix_core.marketdata.providers import (
+    HealthTracker,
+    ProviderAuthError,
+    ProviderBadRequest,
+    ProviderDataError,
+    ProviderError,
+)
 from svetrix_core.marketdata.records import ChainSnapshot, DepthSnapshot, Quote
 from svetrix_core.marketdata.validation import WARN, Issue, check_chain, check_quote
 from svetrix_core.recorder.writer import SnapshotWriter
@@ -103,10 +109,16 @@ class Recorder:
             (today.year, today.month),
             (today.year + (today.month == 12), today.month % 12 + 1),
         ]
-        found: list[date] = []
-        for year, month in months:
-            found.extend(self._provider.get_expiries(self._config.underlying, year, month))
+        found: list[date] = list(self._provider.get_expiries(self._config.underlying, *months[0]))
+        try:
+            found.extend(self._provider.get_expiries(self._config.underlying, *months[1]))
+        except ProviderBadRequest:
+            # Next month is best effort: in December the provider refuses next year
+            # ("Year cannot be in the future"). The current month alone has the weeklies.
+            pass
         upcoming = sorted({d for d in found if d >= today})
+        if not upcoming:
+            raise ProviderDataError("no upcoming expiries found")
         self._expiries = upcoming[: self._config.n_expiries]
         self._expiries_day = today
 
