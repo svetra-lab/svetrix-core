@@ -93,7 +93,15 @@ def test_the_march_2026_split_change_leaves_the_total_outflow_at_rs_3553_per_cro
 def test_the_packaged_table_is_not_called_verified_while_rows_are_unread():
     cost = order_cost(load_rates(), date(2026, 12, 1), "sell", PREMIUM)
     assert not cost.verified
-    assert "stt (secondary)" in cost.unverified_sources
+    assert "brokerage (assumed)" in cost.unverified_sources
+    # STT from 1 Apr 2026 and the exchange rows are primary and must not be listed as unverified
+    assert not any(x.startswith(("stt", "exchange_txn", "ipft")) for x in cost.unverified_sources)
+
+
+def test_the_stt_rows_rest_on_the_nse_page_only_from_april_2026():
+    before = order_cost(load_rates(), date(2025, 6, 2), "sell", PREMIUM)
+    assert "stt (secondary)" in before.unverified_sources
+    assert not any(x.startswith("exchange_txn") for x in before.unverified_sources)
 
 
 def test_a_result_is_verified_only_when_every_row_is_primary():
