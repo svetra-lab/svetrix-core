@@ -75,6 +75,13 @@ class BarStore:
             raise BarError(f"bar at {bar.ts} is not after the previous bar at {series[-1].ts}")
         series.append(bar)
 
+    def contracts(self) -> list[OptionContract]:
+        return list(self._bars)
+
+    def series(self, contract: OptionContract) -> tuple[Bar, ...]:
+        """Every bar of a contract. For the engine only, never for a strategy."""
+        return tuple(self._bars.get(contract, ()))
+
     def view(self, now: datetime) -> PointInTimeView:
         if now.tzinfo is None or now.utcoffset() is None:
             raise BarError("the current time must be timezone-aware")
