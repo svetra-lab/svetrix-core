@@ -167,10 +167,10 @@ def test_estimated_exchange_time_skips_the_staleness_check():
 def test_untraded_contracts_with_stale_prices_do_not_trigger_structure_alarms():
     # A stale, untraded call at 25200 is priced above the 25100 call.
     rows = [
-        ChainRow(24900.0, "CE", last=161.0, volume=10),
-        ChainRow(25100.0, "CE", last=61.0, volume=10),
+        ChainRow(24900.0, "CE", last=161.0, volume=100),
+        ChainRow(25100.0, "CE", last=61.0, volume=100),
         ChainRow(25200.0, "CE", last=900.0, volume=0),  # stale last price, never traded
-        ChainRow(25000.0, "CE", last=101.0, volume=10),
+        ChainRow(25000.0, "CE", last=101.0, volume=100),
     ]
     codes_found = check_chain(chain(rows), NOW).codes()
     assert "call_not_decreasing" not in codes_found
@@ -178,8 +178,8 @@ def test_untraded_contracts_with_stale_prices_do_not_trigger_structure_alarms():
 
 def test_traded_contracts_still_trigger_structure_alarms():
     rows = [
-        ChainRow(25000.0, "CE", last=101.0, volume=10),
-        ChainRow(25100.0, "CE", last=300.0, volume=10),
+        ChainRow(25000.0, "CE", last=101.0, volume=100),
+        ChainRow(25100.0, "CE", last=300.0, volume=100),
     ]
     assert "call_not_decreasing" in check_chain(chain(rows), NOW).codes()
 
@@ -187,8 +187,8 @@ def test_traded_contracts_still_trigger_structure_alarms():
 def test_stale_last_prices_within_the_slack_are_not_a_structure_alarm():
     # Last trades taken at different moments: a call 40 rupees dearer one strike up, spot ~0.2%.
     rows = [
-        ChainRow(25000.0, "CE", last=1000.0, volume=10),
-        ChainRow(25050.0, "CE", last=1040.0, volume=10),
+        ChainRow(25000.0, "CE", last=1000.0, volume=100),
+        ChainRow(25050.0, "CE", last=1040.0, volume=100),
     ]
     assert "call_not_decreasing" not in check_chain(chain(rows), NOW).codes()
 
@@ -207,3 +207,29 @@ def test_placeholder_iv_is_a_warning_not_a_block():
     assert "iv_not_computed" in result.codes()
     assert "iv_out_of_bounds" not in result.codes()
     assert all(i.severity == "warn" for i in result.issues if i.code == "iv_not_computed")
+
+
+def test_thinly_traded_contracts_are_left_out_of_structure_checks():
+    # Seen 2026-12-01: a call with 3 lots traded priced 400 rupees off parity.
+    rows = [
+        ChainRow(25000.0, "CE", last=101.0, volume=1000),
+        ChainRow(25100.0, "CE", last=300.0, volume=3),
+        ChainRow(25000.0, "PE", last=100.0, volume=1000),
+        ChainRow(25100.0, "PE", last=5.0, volume=5),
+    ]
+    found = check_chain(chain(rows), NOW).codes()
+    assert "call_not_decreasing" not in found and "parity_break" not in found
+
+
+def test_out_of_bounds_volatility_on_a_worthless_or_thin_contract_is_a_warning():
+    wing = ChainRow(21000.0, "PE", last=0.2, volume=13695, implied_vol=4.9)
+    deep = ChainRow(21000.0, "CE", last=5303.8, volume=0, implied_vol=4.9)
+    result = check_chain(chain([*good_rows(), wing, deep]), NOW)
+    flagged = [i for i in result.issues if i.code == "iv_out_of_bounds"]
+    assert len(flagged) == 2 and all(i.severity == "warn" for i in flagged)
+
+
+def test_out_of_bounds_volatility_on_a_liquid_priced_contract_still_blocks():
+    liquid = ChainRow(25000.0, "CE", last=150.0, volume=5000, implied_vol=4.9)
+    result = check_chain(chain([*good_rows(), liquid]), NOW)
+    assert any(i.code == "iv_out_of_bounds" and i.severity == "block" for i in result.issues)

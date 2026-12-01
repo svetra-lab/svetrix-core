@@ -34,6 +34,13 @@ class Limits:
     # of order by about the spot's move in between. Seen 2026-11-30: 76 of 76 cycles flagged
     # without this. Slack as a fraction of spot; only a larger break is a real error.
     last_price_slack: float = 0.005
+    # A contract with only a few lots traded has a last price that can be hours old (seen
+    # 2026-12-01: 1 to 3 lots, 400 rupees off parity). Below this volume it is left out of the
+    # strike-structure checks. The chain has no last-trade time, so volume is the only proxy.
+    min_structure_volume: int = 100
+    # Implied volatility of a contract at or below this price (rupees) is not meaningful: the
+    # solver returns 300 to 500 percent for a 0.20 option. Out of bounds there is a warning.
+    min_meaningful_price: float = 1.0
     placeholder_iv: float = 0.0005  # Groww sends 0.0001 when it cannot solve a contract
 
 
@@ -168,7 +175,10 @@ def check_chain(snap: ChainSnapshot, now: datetime, limits: Limits = Limits()) -
         if iv is not None and not _bad(iv) and iv <= limits.placeholder_iv:
             add(Issue("iv_not_computed", WARN, "provider sent a placeholder volatility", rkey))
         elif iv is not None and (_bad(iv) or not limits.min_iv <= iv <= limits.max_iv):
-            add(Issue("iv_out_of_bounds", BLOCK, f"implied volatility {iv}", rkey))
+            thin = row.volume is not None and row.volume < limits.min_structure_volume
+            cheap = row.last is not None and row.last <= limits.min_meaningful_price
+            severity = WARN if (thin or cheap) else BLOCK
+            add(Issue("iv_out_of_bounds", severity, f"implied volatility {iv}", rkey))
 
     result.issues.extend(_strike_structure(snap, key, limits))
     return result
@@ -179,13 +189,13 @@ def _price(row: ChainRow) -> float | None:
 
 
 def _strike_structure(snap: ChainSnapshot, key: str, limits: Limits) -> list[Issue]:
-    """Strike-ordering and parity checks, on contracts that traded.
+    """Strike-ordering and parity checks, on contracts that traded enough.
 
-    A contract with no volume carries a stale or theoretical last price, so comparing it with its
-    neighbours would raise false alarms. Rows with unknown volume are kept.
+    A contract with no or little volume carries a stale or theoretical last price, so comparing it
+    with its neighbours would raise false alarms. Rows with unknown volume are kept.
     """
     out: list[Issue] = []
-    live = [r for r in snap.rows if r.volume is None or r.volume > 0]
+    live = [r for r in snap.rows if r.volume is None or r.volume >= limits.min_structure_volume]
     calls = sorted((r for r in live if r.option_type == "CE"), key=lambda r: r.strike)
     puts = sorted((r for r in live if r.option_type == "PE"), key=lambda r: r.strike)
     tol = max(limits.monotonic_tolerance, limits.last_price_slack * snap.spot)
