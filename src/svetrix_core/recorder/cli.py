@@ -66,9 +66,13 @@ def main(
     comp.add_argument("--store", required=True)
     comp.add_argument("--date", help="YYYY-MM-DD (default: every finished day)")
     comp.add_argument("--force", action="store_true", help="also compact a day that is not over")
+    qual = sub.add_parser("check-candles", help="check the backfilled candles (read-only)")
+    qual.add_argument("--store", required=True)
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "check-candles":
+            return _check_candles(args)
         if args.command == "compact":
             return _compact(args)
         if args.command == "backfill":
@@ -169,6 +173,21 @@ def _backfill(args: argparse.Namespace, provider_factory) -> int:
         + (f", stopped: {report.stopped}" if report.stopped else "")
     )
     return 0 if not report.errors else 1
+
+
+def _check_candles(args: argparse.Namespace) -> int:
+    from svetrix_core.backfill.quality import check_candles
+
+    report = check_candles(args.store)
+    print(
+        f"{report.files} files, {report.rows} rows: "
+        f"{report.errors} errors, {report.warnings} warnings"
+    )
+    for code, finding in sorted(report.findings.items()):
+        print(f"  [{finding.severity}] {code}: {finding.count}")
+        for example in finding.examples:
+            print(f"      {example}")
+    return 0 if report.clean else 1
 
 
 def _compact(args: argparse.Namespace) -> int:
