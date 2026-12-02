@@ -169,3 +169,9 @@ def test_the_cli_plan_changes_nothing_and_seal_needs_the_flag_to_delete(tmp_path
     manifest = next(vault.glob("*.manifest.json"))
     assert cli.main(["verify", str(manifest)]) == 0
     assert cli.main(["seal", "--root", str(root), "--archive-dir", str(root / "v")]) == 1
+
+
+def test_the_archive_name_carries_the_store_name_so_two_stores_never_collide(tmp_path):
+    root, _ = make_store(tmp_path)
+    result = seal(plan_seal(root), tmp_path / "vault")
+    assert result.archive.name.startswith("holdout-recorded-2026-01-01_2026-11-30-")

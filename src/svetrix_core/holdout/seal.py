@@ -129,7 +129,7 @@ def seal(plan: SealPlan, archive_dir: Path, *, delete_originals: bool = False) -
         raise SealError("the archive folder must be outside the working store")
     archive_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    name = f"holdout-{plan.start.isoformat()}_{plan.end.isoformat()}-{stamp}"
+    name = f"holdout-{plan.root.name}-{plan.start.isoformat()}_{plan.end.isoformat()}-{stamp}"
     archive, manifest_path = archive_dir / f"{name}.tar", archive_dir / f"{name}.manifest.json"
     if archive.exists() or manifest_path.exists():
         raise SealError(f"{archive} already exists; a seal is never overwritten")
