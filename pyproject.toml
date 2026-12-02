@@ -15,6 +15,7 @@ dependencies = [
 [project.scripts]
 svetrix-data = "svetrix_core.data.cli:main"
 svetrix-record = "svetrix_core.recorder.cli:main"
+svetrix-holdout = "svetrix_core.holdout.cli:main"
 
 [dependency-groups]
 dev = [
