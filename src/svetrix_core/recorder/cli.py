@@ -59,6 +59,12 @@ def main(
     back.add_argument("--to", dest="end", help="last expiry date (default: yesterday)")
     back.add_argument("--sessions", type=int, default=5, help="sessions before each expiry")
     back.add_argument("--band", type=float, default=0.05, help="strike band around the open")
+    back.add_argument(
+        "--fill-thin",
+        type=int,
+        default=0,
+        help="when fewer than N contracts are listed in the band, add the 50-point strike grid",
+    )
     back.add_argument("--stop-at", help="HH:MM IST, stop cleanly at the end of the current group")
     back.add_argument("--dry-run", action="store_true", help="plan and estimate, fetch nothing")
     back.add_argument("--credentials", help="folder holding the Groww credential files")
@@ -153,6 +159,7 @@ def _backfill(args: argparse.Namespace, provider_factory) -> int:
         end,
         sessions=args.sessions,
         band=args.band,
+        fill_thin=args.fill_thin,
         log=print,
     )
     todo = [g for g in groups if not store.is_done(g)]

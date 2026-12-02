@@ -8,6 +8,7 @@ from svetrix_core.backfill.plan import (
     Group,
     build_plan,
     estimate,
+    grid_symbols,
     index_days,
     months_between,
     parse_contract_symbol,
@@ -264,3 +265,44 @@ def test_every_file_has_a_utc_timestamp_column_even_when_empty(tmp_path):
     data = {s: [minute(s, other.trade_date, i) for i in range(2)] for s in other.symbols[:1]}
     other_store.write(other, data, {})
     assert pl.read_parquet_schema(other_store.data_path(other))["ts"] == pl.Datetime("us", "UTC")
+
+
+def test_grid_symbols_cover_the_band_on_the_strike_grid():
+    syms = grid_symbols("NIFTY", date(2026, 7, 7), 24010.0, 24160.0, 50.0)
+    assert syms == [
+        f"NSE-NIFTY-07Jul26-{k}-{s}" for k in (24050, 24100, 24150) for s in ("CE", "PE")
+    ]
+
+
+def test_a_thin_listing_is_filled_from_the_grid_and_a_full_one_is_not():
+    provider = FakeProvider()  # 7 listed contracts per side: 14 symbols, 8 inside the 5% band
+    plain = build_plan(provider, "NIFTY", date(2026, 12, 1), date(2026, 12, 7), sessions=1)
+    thin = build_plan(
+        provider, "NIFTY", date(2026, 12, 1), date(2026, 12, 7), sessions=1, fill_thin=100
+    )
+    full = build_plan(
+        provider, "NIFTY", date(2026, 12, 1), date(2026, 12, 7), sessions=1, fill_thin=2
+    )
+    assert full[0].symbols == plain[0].symbols
+    assert len(thin[0].symbols) > len(plain[0].symbols)
+    assert set(plain[0].symbols) <= set(thin[0].symbols)
+    assert all(s.startswith("NSE-NIFTY-04Dec26-") for s in thin[0].symbols)
+
+
+def test_build_plan_rejects_bad_fill_settings():
+    with pytest.raises(ValueError, match="fill_thin"):
+        build_plan(FakeProvider(), "NIFTY", date(2026, 12, 1), date(2026, 12, 7), fill_thin=-1)
+
+
+def test_a_group_planned_with_more_contracts_than_before_is_not_done(tmp_path):
+    provider = FakeProvider()
+    store = CandleStore(tmp_path)
+    plain = build_plan(provider, "NIFTY", date(2026, 12, 1), date(2026, 12, 7), sessions=1)[0]
+    store.write(
+        plain, {s: provider.series(f"NSE:FNO:{s}", plain.trade_date) for s in plain.symbols}, {}
+    )
+    assert store.is_done(plain)
+    wider = build_plan(
+        provider, "NIFTY", date(2026, 12, 1), date(2026, 12, 7), sessions=1, fill_thin=100
+    )[0]
+    assert not store.is_done(wider)
