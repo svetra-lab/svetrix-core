@@ -54,7 +54,18 @@ class CandleStore:
         return self._base(group) / f"trade_date={group.trade_date.isoformat()}.manifest.json"
 
     def is_done(self, group: Group) -> bool:
-        return self.data_path(group).exists() and self.manifest_path(group).exists()
+        """Done when both files exist and the manifest covers every contract now planned.
+
+        A group planned with more contracts than were requested before (a thin listing filled from
+        the strike grid) is fetched again and rewritten; the new set includes the old one.
+        """
+        if not (self.data_path(group).exists() and self.manifest_path(group).exists()):
+            return False
+        try:
+            requested = json.loads(self.manifest_path(group).read_text())["contracts_requested"]
+        except (OSError, ValueError, KeyError):
+            return False
+        return bool(requested >= len(group.symbols))
 
     def write(self, group: Group, candles: dict[str, list[Candle]], failed: dict[str, str]) -> None:
         rows = []

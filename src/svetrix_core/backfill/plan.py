@@ -9,6 +9,7 @@ special sessions need no table here. All contract and expiry dates come from the
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -37,6 +38,25 @@ def parse_contract_symbol(symbol: str) -> tuple[float, str]:
         return float(strike), side
     except ValueError as exc:
         raise ValueError(f"not an option contract symbol: {symbol!r}") from exc
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def grid_symbols(underlying: str, expiry: date, lo: float, hi: float, step: float) -> list[str]:
+    """Option symbols for every strike on a ``step`` grid between ``lo`` and ``hi``, calls and puts.
+
+    Used to fill an expiry whose provider listing is thin. A strike that never existed returns no
+    candles, which the runner counts as normal, so an extra symbol costs a request and nothing else.
+    """
+    first = math.ceil(lo / step)
+    last = math.floor(hi / step)
+    tag = f"{expiry.day:02d}{_MONTHS[expiry.month - 1]}{expiry.year % 100:02d}"
+    return [
+        f"NSE-{underlying}-{tag}-{round(k * step)}-{side}"
+        for k in range(first, last + 1)
+        for side in ("CE", "PE")
+    ]
 
 
 def _day_start(day: date) -> datetime:
@@ -73,10 +93,14 @@ def build_plan(
     sessions: int = 5,
     band: float = 0.05,
     index_key: str = "NSE:CASH:NSE-NIFTY",
+    fill_thin: int = 0,
+    grid_step: float = 50.0,
     log: Callable[[str], None] = lambda _: None,
 ) -> list[Group]:
     if sessions < 1 or not 0 < band < 1:
         raise ValueError("sessions must be at least 1 and band between 0 and 1")
+    if fill_thin < 0 or grid_step <= 0:
+        raise ValueError("fill_thin must be 0 or more and grid_step above 0")
     days = index_days(provider, index_key, start - timedelta(days=21), end)
     trading = sorted(days)
     expiries: list[date] = []
@@ -101,7 +125,10 @@ def build_plan(
         for day in chosen:
             spot = days[day]
             lo, hi = spot * (1 - band), spot * (1 + band)
-            symbols = tuple(sorted(s for s, strike, _ in parsed if lo <= strike <= hi))
+            listed = {s for s, strike, _ in parsed if lo <= strike <= hi}
+            if fill_thin and len(listed) < fill_thin:
+                listed |= set(grid_symbols(underlying, expiry, lo, hi, grid_step))
+            symbols = tuple(sorted(listed))
             if symbols:
                 groups.append(Group(underlying, expiry, day, spot, symbols))
     return groups
