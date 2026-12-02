@@ -10,6 +10,7 @@ NSE's India VIX method does when it drops strikes (read from NSE's white paper).
 from __future__ import annotations
 
 import math
+import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -41,6 +42,15 @@ class Limits:
     # Implied volatility of a contract at or below this price (rupees) is not meaningful: the
     # solver returns 300 to 500 percent for a 0.20 option. Out of bounds there is a warning.
     min_meaningful_price: float = 1.0
+    # One strike off parity is a stale last price and only a warning. When the typical strike is
+    # off by more than this fraction of spot plus the cost of carry to expiry, the spot itself
+    # disagrees with the option prices and the chain is blocked. Seen 2026-12-02 15:20 IST: all 47
+    # liquid pairs off, median 361 points, spot up 1.6% in a minute. Carry matters because a far
+    # expiry is off parity by the interest to expiry (about 100 points a month out), so the
+    # allowance grows with the days left. Needs at least this many liquid pairs to judge.
+    systemic_parity_fraction: float = 0.003
+    carry_allowance_per_year: float = 0.10
+    systemic_parity_pairs: int = 5
     placeholder_iv: float = 0.0005  # Groww sends 0.0001 when it cannot solve a contract
 
 
@@ -180,7 +190,10 @@ def check_chain(snap: ChainSnapshot, now: datetime, limits: Limits = Limits()) -
             severity = WARN if (thin or cheap) else BLOCK
             add(Issue("iv_out_of_bounds", severity, f"implied volatility {iv}", rkey))
 
-    result.issues.extend(_strike_structure(snap, key, limits))
+    # With a spot that cannot be used, parity says nothing about the prices; skip the checks so
+    # the cycle reports only bad_spot.
+    if not (snap.spot <= 0 or _bad(snap.spot)):
+        result.issues.extend(_strike_structure(snap, key, limits))
     return result
 
 
@@ -210,11 +223,28 @@ def _strike_structure(snap: ChainSnapshot, key: str, limits: Limits) -> list[Iss
     by_strike: dict[float, dict[str, ChainRow]] = {}
     for r in live:
         by_strike.setdefault(r.strike, {})[r.option_type] = r
+    gaps: list[float] = []
     for strike, pair in by_strike.items():
         if "CE" in pair and "PE" in pair:
             c, p = _price(pair["CE"]), _price(pair["PE"])
             if c is not None and p is not None:
                 gap = abs((c - p) - (snap.spot - strike))
+                gaps.append(gap)
                 if gap > limits.parity_tolerance * snap.spot:
                     out.append(Issue("parity_break", WARN, f"off by {gap:.1f} at {strike:g}", key))
+    if len(gaps) >= limits.systemic_parity_pairs:
+        typical = statistics.median(gaps)
+        days = max((snap.expiry - snap.exchange_ts.astimezone(UTC).date()).days, 0)
+        allowed = snap.spot * (
+            limits.systemic_parity_fraction + limits.carry_allowance_per_year * days / 365
+        )
+        if typical > allowed:
+            out.append(
+                Issue(
+                    "spot_inconsistent",
+                    BLOCK,
+                    f"median parity gap {typical:.1f} over {len(gaps)} strikes; spot {snap.spot:g}",
+                    key,
+                )
+            )
     return out

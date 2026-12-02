@@ -233,3 +233,46 @@ def test_out_of_bounds_volatility_on_a_liquid_priced_contract_still_blocks():
     liquid = ChainRow(25000.0, "CE", last=150.0, volume=5000, implied_vol=4.9)
     result = check_chain(chain([*good_rows(), liquid]), NOW)
     assert any(i.code == "iv_out_of_bounds" and i.severity == "block" for i in result.issues)
+
+
+def seven_strikes():
+    """Seven liquid strikes whose prices fit a spot of 25000,."""
+    rows = []
+    for k in (24700.0, 24800.0, 24900.0, 25000.0, 25100.0, 25200.0, 25300.0):
+        call = max(25000.0 - k, 0.0) + 100.0
+        put = max(k - 25000.0, 0.0) + 100.0
+        rows += [
+            row(k, "CE", call - 1, call + 1, volume=500),
+            row(k, "PE", put - 1, put + 1, volume=500),
+        ]
+    return rows
+
+
+def test_a_spot_that_disagrees_with_every_strike_is_blocked():
+    # Seen 2026-12-02 15:20 IST: spot up 1.6% in a minute while the option prices did not move.
+    result = check_chain(chain(seven_strikes(), spot=25400.0), NOW)
+    assert "spot_inconsistent" in result.codes()
+    assert not result.ok
+
+
+def test_a_consistent_spot_is_not_flagged_as_inconsistent():
+    result = check_chain(chain(seven_strikes(), spot=25000.0), NOW)
+    assert "spot_inconsistent" not in result.codes() and result.ok
+
+
+def test_one_broken_strike_stays_a_warning_not_an_inconsistent_spot():
+    rows = seven_strikes()
+    rows[6] = row(25000.0, "CE", 599.0, 601.0, volume=500)
+    result = check_chain(chain(rows, spot=25000.0), NOW)
+    assert "parity_break" in result.codes() and "spot_inconsistent" not in result.codes()
+
+
+def test_too_few_strikes_are_not_enough_to_call_the_spot_inconsistent():
+    result = check_chain(chain(good_rows(), spot=25400.0), NOW)
+    assert "spot_inconsistent" not in result.codes()
+
+
+def test_a_zero_spot_reports_only_bad_spot():
+    # Seen 2026-12-02 10:33 and 12:49 IST: one expiry came back with spot 0.0.
+    result = check_chain(chain(seven_strikes(), spot=0.0), NOW)
+    assert result.codes() == ["bad_spot"]
