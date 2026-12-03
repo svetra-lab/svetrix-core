@@ -157,12 +157,41 @@ def test_an_auth_failure_stops_the_cycle_after_one_call(tmp_path):
 
 
 def test_a_frozen_feed_is_flagged_after_repeated_identical_chains(tmp_path):
-    rec, prov, _, root = setup(tmp_path, n_expiries=1, frozen_after=3)
+    rec, prov, _, root = setup(tmp_path, n_expiries=1, frozen_after=3, frozen_spot_after=99)
     prov.vary = False
     for _ in range(3):
         rec.chain_cycle()
     codes = [pl.read_parquet(f)["issue_codes"][0] for f in chain_files(root)]
     assert codes.count("") == 2 and codes[-1] == "frozen_chain"
+
+
+def test_a_spot_that_repeats_is_blocked_from_the_third_cycle(tmp_path):
+    # Seen every session 30 Nov to 3 Dec 2026: the spot repeats for 5 minutes, 15:15 to 15:19.
+    rec, prov, _, root = setup(tmp_path, n_expiries=1)
+    for spot in (25600.0, 25600.05, 25613.65, 25613.65, 25613.65, 25613.65, 25795.95):
+        prov.spot = spot
+        rec.chain_cycle()
+    frames = [pl.read_parquet(f) for f in chain_files(root)]
+    codes = [f["issue_codes"][0] for f in frames]
+    valid = [bool(f["valid"][0]) for f in frames]
+    assert codes == ["", "", "", "", "spot_frozen", "spot_frozen", ""]
+    assert valid == [True, True, True, True, False, False, True]
+
+
+def test_a_spot_that_moves_every_cycle_is_never_flagged(tmp_path):
+    rec, prov, _, root = setup(tmp_path, n_expiries=1)
+    for i in range(6):
+        prov.spot = 25600.0 + 0.05 * i
+        rec.chain_cycle()
+    assert all("spot_frozen" not in pl.read_parquet(f)["issue_codes"][0] for f in chain_files(root))
+
+
+def test_each_expiry_counts_its_own_repeats(tmp_path):
+    rec, prov, _, root = setup(tmp_path, n_expiries=2, frozen_spot_after=2)
+    prov.spot = 25600.0
+    rec.chain_cycle()
+    report = rec.chain_cycle()
+    assert report.issue_codes.count("spot_frozen") == 2  # one per expiry, not one per cycle
 
 
 def test_bad_data_is_stored_flagged_not_dropped(tmp_path):
