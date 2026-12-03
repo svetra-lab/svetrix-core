@@ -23,7 +23,7 @@ from svetrix_core.marketdata.providers import (
     ProviderError,
 )
 from svetrix_core.marketdata.records import ChainSnapshot, DepthSnapshot, Quote
-from svetrix_core.marketdata.validation import WARN, Issue, check_chain, check_quote
+from svetrix_core.marketdata.validation import BLOCK, WARN, Issue, check_chain, check_quote
 from svetrix_core.recorder.writer import SnapshotWriter
 
 
@@ -41,6 +41,7 @@ class RecorderConfig:
     n_expiries: int = 3  # nearest expiries to record
     depth_strikes_each_side: int = 5  # sample the at-the-money strike plus this many each side
     frozen_after: int = 5  # identical chains in a row that count as a frozen feed
+    frozen_spot_after: int = 3  # identical spots in a row that count as a stale spot
 
 
 @dataclass
@@ -78,6 +79,7 @@ class Recorder:
         self._expiries_day: date | None = None
         self._latest_chain: dict[date, ChainSnapshot] = {}
         self._fingerprints: dict[date, tuple[str, int]] = {}
+        self._spot_runs: dict[date, tuple[float, int]] = {}
 
     # -- helpers --------------------------------------------------------------------------------
     def _fail(self, report: CycleReport, when: datetime, exc: ProviderError, **where: str) -> None:
@@ -149,7 +151,20 @@ class Recorder:
                 issues.append(
                     Issue("frozen_chain", WARN, f"identical for {count} cycles", f"{expiry}")
                 )
-            self._writer.write_chain(snap, issues, valid=result.ok)
+            last_spot, spot_count = self._spot_runs.get(expiry, (None, 0))
+            spot_count = spot_count + 1 if snap.spot == last_spot else 1
+            self._spot_runs[expiry] = (snap.spot, spot_count)
+            frozen_spot = spot_count >= self._config.frozen_spot_after
+            if frozen_spot:
+                issues.append(
+                    Issue(
+                        "spot_frozen",
+                        BLOCK,
+                        f"spot {snap.spot:g} unchanged for {spot_count} cycles",
+                        f"{expiry}",
+                    )
+                )
+            self._writer.write_chain(snap, issues, valid=result.ok and not frozen_spot)
             self._latest_chain[expiry] = snap
             report.recorded += 1
             report.issue_codes.extend(sorted({i.code for i in issues}))
