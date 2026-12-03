@@ -9,6 +9,7 @@ from svetrix_core.marketdata.validation import (
     check_jump,
     check_quote,
     check_timestamps,
+    frozen_spot_runs,
 )
 
 NOW = datetime(2026, 1, 5, 10, 0, 0, tzinfo=UTC)
@@ -276,3 +277,22 @@ def test_a_zero_spot_reports_only_bad_spot():
     # Seen 2026-12-02 10:33 and 12:49 IST: one expiry came back with spot 0.0.
     result = check_chain(chain(seven_strikes(), spot=0.0), NOW)
     assert result.codes() == ["bad_spot"]
+
+
+def test_frozen_spot_runs_lists_every_run_of_identical_readings():
+    spots = [1.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0, 4.0, 5.0, 5.0, 5.0]
+    assert frozen_spot_runs(spots, 3) == [(3, 4), (8, 3)]
+    assert frozen_spot_runs(spots, 2) == [(1, 2), (3, 4), (8, 3)]
+    assert frozen_spot_runs([1.0, 2.0, 3.0]) == []
+    assert frozen_spot_runs([]) == []
+
+
+def test_frozen_spot_runs_flags_the_first_cycle_of_the_run_too():
+    # The 3 Dec 2026 close: five identical spots from 15:15, then the jump at 15:20.
+    spots = [25613.6, 25613.65, 25613.65, 25613.65, 25613.65, 25613.65, 25795.95]
+    assert frozen_spot_runs(spots) == [(1, 5)]
+
+
+def test_frozen_spot_runs_needs_a_run_of_at_least_two():
+    with pytest.raises(ValueError):
+        frozen_spot_runs([1.0, 1.0], 1)
