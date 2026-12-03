@@ -94,14 +94,65 @@ def test_the_packaged_table_is_not_called_verified_while_rows_are_unread():
     cost = order_cost(load_rates(), date(2026, 12, 1), "sell", PREMIUM)
     assert not cost.verified
     assert "brokerage (assumed)" in cost.unverified_sources
-    # STT from 1 Apr 2026 and the exchange rows are primary and must not be listed as unverified
-    assert not any(x.startswith(("stt", "exchange_txn", "ipft")) for x in cost.unverified_sources)
+    # STT, SEBI fee, IPFT and the exchange charge are primary today and must not be listed
+    assert not any(
+        x.startswith(("stt", "exchange_txn", "ipft", "sebi_fee")) for x in cost.unverified_sources
+    )
 
 
-def test_the_stt_rows_rest_on_the_nse_page_only_from_april_2026():
-    before = order_cost(load_rates(), date(2025, 6, 2), "sell", PREMIUM)
-    assert "stt (secondary)" in before.unverified_sources
-    assert not any(x.startswith("exchange_txn") for x in before.unverified_sources)
+def test_stt_follows_the_nse_circulars_in_every_period():
+    table = load_rates()
+    # NSE/FATAX/56235, 63809, 73524: sale of an option, percent of premium, with the dates.
+    expected = [
+        (date(2021, 1, 1), "0.05"),
+        (date(2023, 3, 31), "0.05"),
+        (date(2023, 4, 1), "0.0625"),
+        (date(2024, 9, 30), "0.0625"),
+        (date(2024, 10, 1), "0.1"),
+        (date(2026, 3, 31), "0.1"),
+        (date(2026, 4, 1), "0.15"),
+    ]
+    for on, rate in expected:
+        found = table.rate("stt", "sell", on)
+        assert found.rate == Decimal(rate), on
+        assert found.status == "primary", on
+
+
+def test_the_exchange_rows_are_primary_except_april_to_september_2024():
+    table = load_rates()
+    assert table.rate("exchange_txn", "sell", date(2021, 1, 1)).rate == Decimal("0.053")
+    assert table.rate("exchange_txn", "sell", date(2024, 3, 31)).status == "primary"
+    assert table.rate("exchange_txn", "sell", date(2024, 3, 31)).rate == Decimal("0.05")
+    gap = table.rate("exchange_txn", "sell", date(2024, 4, 1))
+    assert (gap.rate, gap.status) == (Decimal("0.0495"), "secondary")
+    assert table.rate("exchange_txn", "sell", date(2024, 9, 30)).status == "secondary"
+    assert table.rate("exchange_txn", "sell", date(2024, 10, 1)).status == "primary"
+
+
+def test_the_sebi_fee_is_rs_10_per_crore_from_the_gazette():
+    found = load_rates().rate("sebi_fee", "sell", date(2021, 1, 1))
+    assert found.rate * 100_000 == Decimal("10")  # a percentage of Rs 1 crore
+    assert found.status == "primary"
+
+
+def test_what_is_still_unverified_is_brokerage_gst_stamp_duty_and_one_exchange_period():
+    def unverified(on, side):
+        return set(order_cost(load_rates(), on, side, PREMIUM).unverified_sources)
+
+    assert unverified(date(2026, 12, 1), "sell") == {"brokerage (assumed)", "gst (secondary)"}
+    assert unverified(date(2026, 12, 1), "buy") == {
+        "brokerage (assumed)",
+        "gst (secondary)",
+        "stamp_duty (secondary)",
+    }
+    assert unverified(date(2024, 6, 3), "sell") == {
+        "brokerage (assumed)",
+        "gst (secondary)",
+        "exchange_txn (secondary)",
+    }
+    assert not any(
+        x.startswith(("stt", "sebi_fee", "ipft")) for x in unverified(date(2021, 6, 1), "sell")
+    )
 
 
 def test_a_result_is_verified_only_when_every_row_is_primary():

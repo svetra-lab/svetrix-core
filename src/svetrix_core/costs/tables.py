@@ -1,6 +1,6 @@
 """The packaged NSE index-option rate table (ADR-012), as code so no data file sits in the public repo.
 
-No row is verified yet. See rates.py for what each status means. Edit a row only with a source.
+Rows marked primary were read from an NSE circular, a Gazette notification or the NSE levies page; see rates.py for what each status means. Brokerage, stamp duty, GST and one exchange-charge row are not primary yet. Edit a row only with a source.
 """
 
 from __future__ import annotations
@@ -26,12 +26,23 @@ NSE_INDEX_OPTION_ROWS: tuple[RateRow, ...] = (
         "stt",
         "sell",
         "percent_of_premium",
+        Decimal("0.05"),
+        date(2021, 1, 1),
+        date(2023, 3, 31),
+        "primary",
+        "NSE/FATAX/56235 (1 Apr 2023): sale of an option 0.0625% from 1 Apr 2023, 'upto March 31, 2023 - 0.05%'; NSE/FATAX/43604 (19 Feb 2020) states 0.05% for sale of an option",
+        "The rate before the Finance Act 2023 change. Window start is the project's data start.",
+    ),
+    RateRow(
+        "stt",
+        "sell",
+        "percent_of_premium",
         Decimal("0.0625"),
         date(2023, 4, 1),
         date(2024, 9, 30),
-        "secondary",
-        "Business Today and Business Standard reports of the 1 Oct 2024 change (0.0625% to 0.1%)",
-        "Start date is the architect's recollection of the Finance Act 2023 change. Confirm from the Act or an NSE circular.",
+        "primary",
+        "NSE/FATAX/56235 (1 Apr 2023), Finance Act 2023 w.e.f. 1 Apr 2023; NSE/FATAX/63809 (9 Sep 2024) 'upto September 30, 2024 - 0.0625%'",
+        "Both ends are in the circulars.",
     ),
     RateRow(
         "stt",
@@ -40,9 +51,9 @@ NSE_INDEX_OPTION_ROWS: tuple[RateRow, ...] = (
         Decimal("0.1"),
         date(2024, 10, 1),
         date(2026, 3, 31),
-        "secondary",
-        "NSE levies page (updated 17 Apr 2026) gives 0.10 per cent for sale of an option up to 31 Mar 2026; the 1 Oct 2024 start is from Business Today and Business Standard reports",
-        "Rate and end date confirmed by NSE. The 1 Oct 2024 start is still from reports: confirm from the Finance (No. 2) Act 2024.",
+        "primary",
+        "NSE/FATAX/63809 (9 Sep 2024), Finance Act 2024 w.e.f. 1 Oct 2024; NSE/FATAX/73524 (31 Mar 2026) 'upto March 31, 2026 - 0.10%'",
+        "Both ends are in the circulars.",
     ),
     RateRow(
         "stt",
@@ -52,8 +63,8 @@ NSE_INDEX_OPTION_ROWS: tuple[RateRow, ...] = (
         date(2026, 4, 1),
         None,
         "primary",
-        "NSE levies page 'SEBI Turnover Fees, STT and Other levies' (updated 17 Apr 2026): sale of an option in securities, 0.15 per cent of premium, rates w.e.f. 1 Apr 2026",
-        "Exercise-of-option STT is a different rate and is not modelled.",
+        "NSE/FATAX/73524 (31 Mar 2026), Finance Act 2026 w.e.f. 1 Apr 2026; NSE levies page (updated 17 Apr 2026)",
+        "Exercise-of-option STT is a different rate (0.125% to 31 Mar 2026, 0.15% after, paid on settlement) and is not modelled.",
     ),
     RateRow(
         "stamp_duty",
@@ -73,9 +84,9 @@ NSE_INDEX_OPTION_ROWS: tuple[RateRow, ...] = (
         Decimal("0.0001"),
         date(2021, 1, 1),
         None,
-        "assumed",
-        "NSE levies page (updated 17 Apr 2026): 0.0001 per cent, Rs 10 per crore, for securities other than debt",
-        "Current rate applied to the whole window. History not checked.",
+        "primary",
+        "SEBI (Payment of Fees) (Amendment) Regulations 2019, Gazette 22 Mar 2019, in force 1 Apr 2019 (NSE/FA/40632): equity derivatives 0.00010 per cent, Rs 10 per crore, on premium for options; NSE levies page (updated 17 Apr 2026) gives the same rate",
+        "In force at both ends of the window. No amendment in between was seen, but none was searched for.",
     ),
     RateRow(
         "gst",
@@ -95,9 +106,9 @@ NSE_INDEX_OPTION_ROWS: tuple[RateRow, ...] = (
         Decimal("0.053"),
         date(2021, 1, 1),
         date(2023, 3, 31),
-        "assumed",
-        'NSE/FA/56129 (24 Mar 2023), the "existing" slab rate of Rs 53.00 per lakh of premium for monthly turnover of Rs 3 to 100 crore',
-        "First slab, so the highest marginal rate. A broker passes on its own slab rate. The December 2020 circular NSE/FA/46730 that raised it was not read, so the start date is the window start.",
+        "primary",
+        'NSE/FA/46730 (18 Dec 2020): equity options revised from Rs 50.00 to Rs 53.00 per lakh of premium for monthly turnover of Rs 3 to 100 crore, effective 1 Jan 2021; NSE/FA/56129 (24 Mar 2023) gives Rs 53.00 as the "existing" rate',
+        "First slab above Rs 3 crore, so the highest marginal rate; a broker passes on its own slab rate. Below Rs 3 crore of premium a month the exchange bills a flat Rs 2,500.",
     ),
     RateRow(
         "exchange_txn",
@@ -105,10 +116,21 @@ NSE_INDEX_OPTION_ROWS: tuple[RateRow, ...] = (
         "percent_of_premium",
         Decimal("0.05"),
         date(2023, 4, 1),
-        date(2024, 9, 30),
-        "assumed",
+        date(2024, 3, 31),
+        "primary",
         "NSE/FA/56129 (24 Mar 2023), revised slab rate of Rs 50.00 per lakh of premium, effective 1 Apr 2023",
-        "First slab, so the highest marginal rate. A broker passes on its own slab rate (Zerodha showed 0.0495%).",
+        "First slab above Rs 3 crore, so the highest marginal rate.",
+    ),
+    RateRow(
+        "exchange_txn",
+        "both",
+        "percent_of_premium",
+        Decimal("0.0495"),
+        date(2024, 4, 1),
+        date(2024, 9, 30),
+        "secondary",
+        "Zerodha bulletin 15 Mar 2024 ('F&O options 0.05% to 0.0495%' from 1 Apr 2024); Business Standard 12 Mar 2024 reports an NSE cut of 1% from 1 Apr 2024",
+        "The NSE circular for this change was not found. 0.0495% is 0.05% less 1%.",
     ),
     RateRow(
         "exchange_txn",
