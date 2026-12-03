@@ -132,6 +132,27 @@ def check_jump(
     return []
 
 
+def frozen_spot_runs(spots: Sequence[float], min_run: int = 3) -> list[tuple[int, int]]:
+    """Runs of identical consecutive spot readings: ``(first index, length)`` for each run of at
+    least ``min_run``.
+
+    The index ticks every second, so a spot that repeats exactly for several one-minute cycles is a
+    stale reading (seen every session from 30 Nov to 3 Dec 2026, 15:15 to 15:19 IST). The live
+    recorder can flag a run only from its ``min_run``-th cycle; run this over stored data to flag
+    every cycle of the run, the first ones included.
+    """
+    if min_run < 2:
+        raise ValueError("min_run must be at least 2")
+    runs: list[tuple[int, int]] = []
+    start = 0
+    for i in range(1, len(spots) + 1):
+        if i == len(spots) or spots[i] != spots[start]:
+            if i - start >= min_run:
+                runs.append((start, i - start))
+            start = i
+    return runs
+
+
 def _mid(row: ChainRow) -> float | None:
     if row.bid is None or row.ask is None or row.bid <= 0 or row.ask <= 0:
         return None
