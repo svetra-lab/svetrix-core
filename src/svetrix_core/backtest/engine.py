@@ -5,7 +5,15 @@ settlement, fills, then the strategy. The strategy sees a point-in-time view and
 and returns structure intents. Each leg becomes an order that is eligible one bar later and fills
 against that bar. A structure is all or nothing: if any leg has no bar in its eligible minute, or
 the structure fails the risk check at its actual fill prices, the whole structure is cancelled and
-the reason is logged. Positions are held to cash settlement at expiry in this version.
+the reason is logged. Positions are held to cash settlement at expiry unless the structure
+carries an ``ExitRule``.
+
+An early exit (loss limit, profit target or time) is decided on a bar's close and filled after the
+same delay as an entry, all legs together. The loss and target are judged on the structure's gross
+mark-to-market from its own fill prices, only in a minute where every leg traded, so no price is
+carried forward to make a decision. If a leg does not trade in the exit's eligible minute the exit
+is submitted again; it is never dropped, and expiry settlement still applies if it never fills.
+A stop is therefore not a guaranteed price: the fill can be far worse than the limit.
 
 The fill price and the fees come from a fill model and a fee model that the caller supplies, so the
 engine holds no rate and no spread assumption of its own. A missing settlement price for an expiry
@@ -53,9 +61,28 @@ class LegIntent:
 
 
 @dataclass(frozen=True)
+class ExitRule:
+    """When to close a structure before expiry. At least one of the three must be set."""
+
+    stop_loss: Paise | None = None  # close when the gross loss is at least this much (positive)
+    target: Paise | None = None  # close when the gross profit is at least this much (positive)
+    at: datetime | None = None  # close on the first bar at or after this time
+
+    def __post_init__(self) -> None:
+        if self.stop_loss is None and self.target is None and self.at is None:
+            raise EngineError("an exit rule needs a stop loss, a target or a time")
+        for name, value in (("stop_loss", self.stop_loss), ("target", self.target)):
+            if value is not None and (isinstance(value, bool) or value <= 0):
+                raise EngineError(f"{name} must be a positive amount in paise")
+        if self.at is not None and self.at.utcoffset() is None:
+            raise EngineError("the exit time must be timezone-aware")
+
+
+@dataclass(frozen=True)
 class StructureIntent:
     key: str  # idempotency key and structure id
     legs: tuple[LegIntent, ...]
+    exit_rule: ExitRule | None = None
 
 
 class Strategy(Protocol):
@@ -73,6 +100,13 @@ class Rejection:
 
 
 @dataclass(frozen=True)
+class ExitDecision:
+    ts: datetime  # the bar whose close triggered it
+    key: str
+    reason: str  # "stop_loss", "target" or "time"
+
+
+@dataclass(frozen=True)
 class EquityPoint:
     ts: datetime
     equity: Paise
@@ -87,6 +121,8 @@ class RunResult:
     stale_marks: int = 0
     final_cash: Paise = 0
     net_realised: Paise = 0
+    exits: list[ExitDecision] = field(default_factory=list)
+    exit_retries: int = 0
 
 
 @dataclass
@@ -95,6 +131,9 @@ class _Structure:
     legs: tuple[LegIntent, ...]
     order_keys: list[str]
     expiry: date
+    exit_rule: ExitRule | None = None
+    entry: list[Fill] = field(default_factory=list)
+    exit_attempts: int = 0  # above zero while an exit is waiting to fill
 
 
 class Engine:
@@ -123,6 +162,7 @@ class Engine:
         self._risk = RiskBook(limits)
         self._structures: dict[str, _Structure] = {}
         self._open: dict[str, _Structure] = {}
+        self._exit_orders: dict[str, str] = {}  # exit group id to structure key
         self._queue = EventQueue()
         self.result = RunResult()
 
@@ -171,7 +211,10 @@ class Engine:
             sid = ref.order.intent.key.rsplit(":", 1)[0]
             by_structure.setdefault(sid, []).append(ref)
         for sid, refs in by_structure.items():
-            self._fill_structure(ts, self._structures[sid], refs)
+            if sid in self._exit_orders:
+                self._fill_exit(ts, self._exit_orders.pop(sid), refs)
+            else:
+                self._fill_structure(ts, self._structures[sid], refs)
 
     def _fill_structure(self, ts: datetime, st: _Structure, refs: list[FillReference]) -> None:
         if any(not r.traded for r in refs):
@@ -193,11 +236,71 @@ class Engine:
             fill = Fill(ts, intent.contract, intent.side, intent.lots, size, price, fee)
             self._portfolio.apply_fill(fill)
             self.result.fills.append(fill)
+            st.entry.append(fill)
         self._open[st.key] = st
         self._mark(ts)
 
+    def _fill_exit(self, ts: datetime, key: str, refs: list[FillReference]) -> None:
+        st = self._open.get(key)
+        if st is None:
+            return  # settled at expiry before the exit became eligible
+        if any(not r.traded for r in refs):
+            self.result.exit_retries += 1
+            self._submit_exit(ts, st)
+            return
+        for ref in refs:
+            intent = ref.order.intent
+            price = self._fill_model.price(intent.side, ref.bar)
+            size = next(f.lot_size for f in st.entry if f.contract == intent.contract)
+            fee = self._fee_model.fees(ts.date(), intent.side, price * size * intent.lots)
+            fill = Fill(ts, intent.contract, intent.side, intent.lots, size, price, fee)
+            self._portfolio.apply_fill(fill)
+            self.result.fills.append(fill)
+        self._risk.close(key)
+        del self._open[key]
+        self._mark(ts)
+
+    def _submit_exit(self, ts: datetime, st: _Structure) -> None:
+        st.exit_attempts += 1
+        group = f"{st.key}#exit{st.exit_attempts}"
+        self._exit_orders[group] = st.key
+        for i, leg in enumerate(st.legs):
+            side = Side.SELL if leg.side is Side.BUY else Side.BUY
+            self._book.submit(OrderIntent(f"{group}:{i}", leg.contract, side, leg.lots), ts)
+
+    def _exit_reason(self, view: PointInTimeView, st: _Structure) -> str | None:
+        rule = st.exit_rule
+        if rule is None:
+            return None
+        if rule.at is not None and view.now >= rule.at:
+            return "time"
+        if rule.stop_loss is None and rule.target is None:
+            return None
+        gross = 0
+        for fill in st.entry:
+            bar = view.bar_at(fill.contract, view.now)
+            if bar is None:
+                return None  # a leg did not trade this minute: no decision on a stale price
+            direction = 1 if fill.side is Side.BUY else -1
+            gross += direction * (bar.close - fill.price) * fill.units
+        if rule.stop_loss is not None and gross <= -rule.stop_loss:
+            return "stop_loss"
+        if rule.target is not None and gross >= rule.target:
+            return "target"
+        return None
+
+    def _check_exits(self, ts: datetime, view: PointInTimeView) -> None:
+        for st in list(self._open.values()):
+            if st.exit_attempts:
+                continue
+            reason = self._exit_reason(view, st)
+            if reason is not None:
+                self.result.exits.append(ExitDecision(ts, st.key, reason))
+                self._submit_exit(ts, st)
+
     def _act(self, ts: datetime) -> None:
         view = self._bars.view(ts)
+        self._check_exits(ts, view)
         positions = {c: self._portfolio.position(c) for c in self._portfolio.open_contracts()}
         for intent in self._strategy.on_bar(view, positions):
             if intent.key in self._structures:
@@ -208,7 +311,9 @@ class Engine:
                 self._structures[intent.key] = _Structure(intent.key, intent.legs, [], ts.date())
                 continue
             keys = [f"{intent.key}:{i}" for i in range(len(intent.legs))]
-            self._structures[intent.key] = _Structure(intent.key, intent.legs, keys, expiries.pop())
+            self._structures[intent.key] = _Structure(
+                intent.key, intent.legs, keys, expiries.pop(), intent.exit_rule
+            )
             for k, leg in zip(keys, intent.legs, strict=True):
                 self._book.submit(OrderIntent(k, leg.contract, leg.side, leg.lots), ts)
         self._mark(ts)
